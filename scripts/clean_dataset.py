@@ -14,6 +14,7 @@ from services.data_loader import load_dataset_rows
 DEFAULT_INPUT = BASE_DIR / "dataset" / "raw_recipes.csv"
 DEFAULT_OUTPUT = BASE_DIR / "dataset" / "recipes.csv"
 OUTPUT_COLUMNS = [
+    "source_id",
     "title",
     "ingredients",
     "cleaned_ingredients",

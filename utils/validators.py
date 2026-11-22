@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 from urllib.parse import unquote
 
 EMAIL_PATTERN = re.compile(
@@ -8,36 +9,13 @@ EMAIL_PATTERN = re.compile(
 )
 KNOWN_EMAIL_DOMAIN_TYPOS = {"gmail.co"}
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
-UPPERCASE_PATTERN = re.compile(r"[A-Z]")
-LOWERCASE_PATTERN = re.compile(r"[a-z]")
-DIGIT_PATTERN = re.compile(r"\d")
-REPEATED_CHARACTER_PATTERN = re.compile(r"(.)\1{3,}", re.IGNORECASE)
 CONTROL_CHARACTER_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 TRAVERSAL_SEGMENT_PATTERN = re.compile(r"(^|[\\/,&;=\s])\.\.($|[\\/,&;=\s])")
 
-COMMON_WEAK_PASSWORDS = {
-    "12345678",
-    "123456789",
-    "1234567890",
-    "password",
-    "password1",
-    "password123",
-    "admin123",
-    "qwerty123",
-    "welcome123",
-    "letmein123",
-    "abc12345",
-    "cognicook",
-    "cognicook123",
-}
-
-SEQUENTIAL_PATTERNS = {
-    "qwer",
-    "asdf",
-    "zxcv",
-}
-
-SEQUENTIAL_RUN_SOURCES = ("0123456789", "abcdefghijklmnopqrstuvwxyz")
+# Public SecLists common-password corpus; provenance is in README.md.
+COMMON_WEAK_PASSWORDS = frozenset(
+    line.casefold() for line in Path(__file__).with_name("common_passwords.txt").read_text(encoding="utf-8").splitlines()
+) | {"cognicook", "cognicook123", "password123", "welcome123", "letmein123", "qwerty123"}
 
 
 def get_positive_int(value, default, minimum=1, maximum=None):
@@ -109,38 +87,13 @@ def is_valid_username(value):
     return bool(USERNAME_PATTERN.match((value or "").strip()))
 
 
-def has_sequential_run(value, run_length=4):
-    lowered = (value or "").lower()
-    if any(pattern in lowered for pattern in SEQUENTIAL_PATTERNS):
-        return True
-
-    for source in SEQUENTIAL_RUN_SOURCES:
-        for index in range(len(source) - run_length + 1):
-            sequence = source[index : index + run_length]
-            if sequence in lowered or sequence[::-1] in lowered:
-                return True
-
-    return False
-
-
 def validate_password(password):
     value = password or ""
-    lowered = value.lower()
     errors = []
-
-    if len(value) < 8:
-        errors.append("Password must be at least 8 characters long.")
-    if not UPPERCASE_PATTERN.search(value):
-        errors.append("Password must include at least one uppercase letter.")
-    if not LOWERCASE_PATTERN.search(value):
-        errors.append("Password must include at least one lowercase letter.")
-    if not DIGIT_PATTERN.search(value):
-        errors.append("Password must include at least one number.")
-    if REPEATED_CHARACTER_PATTERN.search(value):
-        errors.append("Password cannot contain simple repeated sequences like 1111 or aaaa.")
-    if has_sequential_run(lowered):
-        errors.append("Password cannot contain obvious sequential patterns like 1234 or abcd.")
-    if lowered in COMMON_WEAK_PASSWORDS:
+    if len(value) < 15:
+        errors.append("Password must be at least 15 characters long.")
+    if len(value) > 256:
+        errors.append("Password is too long.")
+    if value.casefold() in COMMON_WEAK_PASSWORDS:
         errors.append("Password is too common. Please choose a stronger password.")
-
     return errors

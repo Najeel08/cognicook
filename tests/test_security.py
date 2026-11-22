@@ -18,7 +18,7 @@ class TestSecurity(CogniCookTestCase):
         response = self.client.get("/")
         self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
-        self.assertEqual(response.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin")
+        self.assertEqual(response.headers.get("Referrer-Policy"), "no-referrer")
         self.assertEqual(response.headers.get("Cache-Control"), "no-store, no-cache, must-revalidate, max-age=0")
         self.assertEqual(response.headers.get("Pragma"), "no-cache")
         self.assertEqual(response.headers.get("Expires"), "0")
@@ -162,6 +162,9 @@ class TestSecurity(CogniCookTestCase):
             REQUIRE_SECRET_KEY_FROM_ENV = True
             SESSION_COOKIE_SECURE = True
             TRUSTED_HOSTS = ["cognicook.example"]
+            PUBLIC_BASE_URL = "https://cognicook.example"
+            SMTP_HOST = "smtp.example.test"
+            SMTP_FROM = "accounts@example.test"
             SQLALCHEMY_DATABASE_URI = "sqlite://"
             SQLALCHEMY_TRACK_MODIFICATIONS = False
             SQLALCHEMY_ENGINE_OPTIONS = {

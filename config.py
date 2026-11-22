@@ -1,5 +1,6 @@
 import os
 import secrets
+from hashlib import sha256
 from datetime import timedelta
 from pathlib import Path
 
@@ -32,6 +33,8 @@ TRUSTED_HOSTS = [
 render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
 if render_host and render_host not in TRUSTED_HOSTS:
     TRUSTED_HOSTS.append(render_host)
+# Session keys previously committed to repository history must never be reused.
+REVOKED_SECRET_DIGESTS = frozenset({'2f38751911e054b3c602d38b2a77399ae44b979005b4619b0a14906c9e2ffd64', 'bd767837bf6bb3704966e4ce8d85cc48467a2b20297dc0aeec91a4202b49ab52'})
 SECRET_KEY = os.environ.get("SECRET_KEY")
 SECRET_KEY_FROM_ENV = bool(SECRET_KEY)
 if not SECRET_KEY and not IS_PRODUCTION:
@@ -42,7 +45,7 @@ if not SECRET_KEY and not IS_PRODUCTION:
     except OSError:
         SECRET_KEY = None
 
-    if not SECRET_KEY:
+    if not SECRET_KEY or sha256(SECRET_KEY.encode()).hexdigest() in REVOKED_SECRET_DIGESTS:
         SECRET_KEY = secrets.token_urlsafe(48)
         try:
             dev_secret_path.touch(mode=0o600, exist_ok=True)
@@ -84,6 +87,14 @@ class Config:
     TRUSTED_HOSTS = TRUSTED_HOSTS or None
     DATASET_PATH = DATASET_PATH.as_posix()
     AUTO_BOOTSTRAP_DATA = os.environ.get("AUTO_BOOTSTRAP_DATA", DEFAULT_AUTO_BOOTSTRAP_DATA) == "1"
+    PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "http://localhost:5000")
+    SMTP_HOST = os.environ.get("SMTP_HOST", "")
+    SMTP_PORT = parse_nonnegative_int(os.environ.get("SMTP_PORT"), 587)
+    SMTP_FROM = os.environ.get("SMTP_FROM", "")
+    SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "")
+    SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+    SMTP_USE_SSL = os.environ.get("SMTP_USE_SSL", "0") == "1"
+    ACCOUNT_TOKEN_TTL_SECONDS = 1800
     RESULTS_PER_PAGE = 12
     MAX_PER_PAGE = 24
     AUTH_RATE_LIMIT_WINDOW_SECONDS = 60

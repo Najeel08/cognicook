@@ -11,7 +11,7 @@ class TestAuth(CogniCookTestCase):
     def test_register_requires_csrf(self):
         response = self.client.post(
             "/register",
-            data={"username": "tester_user", "email": "tester@example.com", "password": "SecurePass8"},
+            data={"username": "tester_user", "email": "tester@example.com", "password": "SecurePass8 long kitchen passphrase"},
         )
         self.assertEqual(response.status_code, 400)
 
@@ -33,17 +33,16 @@ class TestAuth(CogniCookTestCase):
 
         response = self.register_user(password="weakpass")
         text = response.get_data(as_text=True)
-        self.assertIn("Password must include at least one uppercase letter.", text)
-        self.assertIn("Password must include at least one number.", text)
+        self.assertIn("Password must be at least 15 characters long.", text)
 
         response = self.register_user(password="AAAA1111")
-        self.assertIn("Password cannot contain simple repeated sequences", response.get_data(as_text=True))
+        self.assertIn("Password must be at least 15 characters long.", response.get_data(as_text=True))
 
         response = self.register_user(password="Abcd1234")
-        self.assertIn("Password cannot contain obvious sequential patterns", response.get_data(as_text=True))
+        self.assertIn("Password must be at least 15 characters long.", response.get_data(as_text=True))
 
         response = self.register_user(password="Safe9876Pass")
-        self.assertIn("Password cannot contain obvious sequential patterns", response.get_data(as_text=True))
+        self.assertIn("Password must be at least 15 characters long.", response.get_data(as_text=True))
 
         response = self.register_user(password="Password123")
         self.assertIn("Password is too common", response.get_data(as_text=True))
@@ -59,7 +58,7 @@ class TestAuth(CogniCookTestCase):
             data={
                 "username": "tester_user",
                 "email": "tester@example.com",
-                "password": "SecurePass8",
+                "password": "SecurePass8 long kitchen passphrase",
                 "confirm_password": "SecurePass9",
                 "csrf_token": token,
             },
@@ -73,12 +72,12 @@ class TestAuth(CogniCookTestCase):
 
         response = self.register_user(username="second_user")
         self.assertIn(
-            "Email address already in use. Please log in instead.",
+            "If this request can be completed, check your email for the next step.",
             response.get_data(as_text=True),
         )
 
         response = self.register_user(username="TESTER_USER", email="second@example.com")
-        self.assertIn("Username not available.", response.get_data(as_text=True))
+        self.assertIn("check your email", response.get_data(as_text=True))
 
     def test_register_rejects_overlong_username_without_truncating(self):
         response = self.register_user(username="a" * 31)
@@ -145,18 +144,19 @@ class TestAuth(CogniCookTestCase):
             data={
                 "username": "save_user",
                 "email": "save@example.com",
-                "password": "SecurePass8",
-                "confirm_password": "SecurePass8",
+                "password": "SecurePass8 long kitchen passphrase",
+                "confirm_password": "SecurePass8 long kitchen passphrase",
                 "save_recipe": "1",
                 "next": next_url,
                 "csrf_token": token,
             },
             follow_redirects=True,
         )
+        response = self.verify_registration()
         text = response.get_data(as_text=True)
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn("Account created successfully! Your recipe has been added to your favorites.", text)
+        self.assertIn("Account created successfully!", text)
         self.assertIn("Exact Recipe Matches", text)
         self.assertIn(">Remove<", text)
         self.assertIn("Logout", text)
@@ -174,8 +174,8 @@ class TestAuth(CogniCookTestCase):
             data={
                 "username": "safe_redirect_user",
                 "email": "safe-redirect@example.com",
-                "password": "SecurePass8",
-                "confirm_password": "SecurePass8",
+                "password": "SecurePass8 long kitchen passphrase",
+                "confirm_password": "SecurePass8 long kitchen passphrase",
                 "save_recipe": "1",
                 "next": "https://evil.example",
                 "csrf_token": token,
@@ -184,6 +184,8 @@ class TestAuth(CogniCookTestCase):
         )
 
         self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers.get("Location"), "/login")
+        response = self.verify_registration(follow_redirects=False)
         self.assertEqual(response.headers.get("Location"), "/dashboard")
 
     def test_login_rotates_csrf_token_after_authentication(self):
@@ -192,7 +194,7 @@ class TestAuth(CogniCookTestCase):
 
         response = self.client.post(
             "/login",
-            data={"username": "tester_user", "password": "SecurePass8", "csrf_token": original_token},
+            data={"username": "tester_user", "password": "SecurePass8 long kitchen passphrase", "csrf_token": original_token},
             follow_redirects=False,
         )
 
@@ -208,7 +210,7 @@ class TestAuth(CogniCookTestCase):
             "/login",
             data={
                 "username": "tester_user",
-                "password": "SecurePass8",
+                "password": "SecurePass8 long kitchen passphrase",
                 "save_recipe": "9" * 5000,
                 "csrf_token": token,
             },
@@ -317,7 +319,7 @@ class TestAuth(CogniCookTestCase):
             "/login",
             data={
                 "username": "tester_user",
-                "password": "SecurePass8",
+                "password": "SecurePass8 long kitchen passphrase",
                 "csrf_token": self.get_csrf_token("/login"),
             },
             environ_overrides={"REMOTE_ADDR": "10.0.0.99"},
@@ -359,7 +361,9 @@ class TestAuth(CogniCookTestCase):
     def test_email_uniqueness_is_case_insensitive(self):
         self.create_user(email="case@example.com")
         response = self.register_user(username="different_user", email="CASE@example.com")
-        self.assertIn(b"Email address already in use.", response.data)
+        self.assertIn(b"check your email", response.data)
+        with self.app.app_context():
+            self.assertEqual(User.query.count(), 1)
 
     def test_malformed_password_hash_is_rejected_without_server_error(self):
         with self.app.app_context():
@@ -372,7 +376,7 @@ class TestAuth(CogniCookTestCase):
             )
             db.session.commit()
 
-        response = self.login_user(username="legacy_user", password="SecurePass8")
+        response = self.login_user(username="legacy_user", password="SecurePass8 long kitchen passphrase")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Invalid username or password.", response.data)
 

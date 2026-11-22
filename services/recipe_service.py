@@ -172,11 +172,11 @@ def extract_known_ingredients(text, vocabulary, max_words):
     return list(dict.fromkeys(ingredients))
 
 
-def parse_ingredient_query(text):
+def parse_ingredient_query(text, known_only=False):
     cleaned = clean_ingredients(text)
     vocabulary, max_words = get_ingredient_vocabulary()
     extracted = extract_known_ingredients(text, vocabulary, max_words)
-    if extracted:
+    if extracted or known_only:
         cleaned = extracted
     return cleaned, ", ".join(cleaned)
 

@@ -1,9 +1,15 @@
-from sqlalchemy import event
+from sqlalchemy import event, select, func
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from extensions import db
 from utils.ingredient_cleaner import normalize_ingredient_text, clean_ingredients
 from utils.ingredient_measurements import parse_ingredient_measurements
 from utils.instructions import split_instruction_block
+
+
+class RecipeSequence(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    high_water = db.Column(db.Integer, nullable=False)
 
 
 class Recipe(db.Model):
@@ -14,6 +20,7 @@ class Recipe(db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(db.String(100), unique=True)
     title = db.Column(db.String(200), nullable=False)
     ingredients = db.Column(db.Text, nullable=False)
     cleaned_ingredients = db.Column(db.Text, nullable=False, default="")
@@ -69,6 +76,22 @@ class Recipe(db.Model):
     @property
     def has_ingredient_measurements(self):
         return bool(self.ingredient_measurement_list())
+
+
+@event.listens_for(Recipe, "before_insert")
+def allocate_recipe_id(_mapper, connection, recipe):
+    # Persist the high-water mark independently of recipes, including on legacy
+    # SQLite tables that were created without AUTOINCREMENT.
+    largest = connection.execute(select(func.max(Recipe.id))).scalar() or 0
+    floor = max(largest, recipe.id or 0)
+    statement = sqlite_insert(RecipeSequence).values(id=1, high_water=floor)
+    connection.execute(statement.on_conflict_do_update(
+        index_elements=["id"], set_={"high_water": func.max(RecipeSequence.high_water, floor)}))
+    if recipe.id is None:
+        recipe.id = connection.execute(
+            RecipeSequence.__table__.update().where(RecipeSequence.id == 1)
+            .values(high_water=RecipeSequence.high_water + 1)
+            .returning(RecipeSequence.high_water)).scalar_one()
 
 
 @event.listens_for(Recipe, "before_insert")

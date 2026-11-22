@@ -359,9 +359,11 @@ class TestSimilarRecipes(CogniCookTestCase):
                     cooking_time=1,
                 )
             )
+            db.session.add(Recipe(title="Vocabulary carrier", ingredients="onion,tomato,potato,oil",
+                instructions="Cook.", diet_type="non_veg", difficulty="easy", cooking_time=5))
             db.session.commit()
 
-        response = self.client.get("/similar?ingredients=onion,tomato,potato,oil")
+        response = self.client.get("/similar?ingredients=onion,tomato,potato,oil&diet=veg")
         text = response.get_data(as_text=True)
 
         self.assertEqual(response.status_code, 200)

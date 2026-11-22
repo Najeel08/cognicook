@@ -1,6 +1,7 @@
 import os
 import secrets
 import sqlite3
+from contextlib import closing
 from hashlib import sha256
 from hmac import new as hmac_new
 from pathlib import Path
@@ -11,11 +12,13 @@ from flask import Flask, abort, flash, redirect, render_template, request, sessi
 from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from werkzeug.exceptions import SecurityError
 
-from config import Config
+from config import Config, REVOKED_SECRET_DIGESTS
 from extensions import db, login_manager
 from models.auth_attempt import AuthAttempt
+from models.account_token import AccountToken, AuthQuota
 from utils.ingredient_cleaner import normalize_ingredient_text
 from utils.validators import is_safe_input
 
@@ -64,39 +67,11 @@ def sqlite_file_is_usable(path):
         return False
 
     try:
-        with sqlite3.connect(path.as_posix(), timeout=5) as connection:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as connection:
             connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
             return connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     except sqlite3.Error:
         return False
-
-
-def recover_sqlite_file(source_path, recovered_path):
-    source_uri = f"{source_path.resolve().as_uri()}?mode=ro&immutable=1"
-    with sqlite3.connect(source_uri, uri=True) as source:
-        if source.execute("PRAGMA integrity_check").fetchone() != ("ok",):
-            raise RuntimeError(f"Unable to recover corrupt SQLite database: {source_path}")
-        dump_sql = "\n".join(source.iterdump())
-
-    with sqlite3.connect(recovered_path.as_posix(), isolation_level=None) as target:
-        target.execute("PRAGMA journal_mode=WAL")
-        target.execute("PRAGMA synchronous=NORMAL")
-        target.executescript(dump_sql)
-
-
-def choose_recovered_database_path(database_path):
-    for index in range(1, 100):
-        suffix = ".recovered" if index == 1 else f".recovered{index}"
-        candidate = database_path.with_name(f"{database_path.stem}{suffix}{database_path.suffix}")
-        journal = candidate.with_name(f"{candidate.name}-journal")
-
-        if candidate.exists() and sqlite_file_is_usable(candidate):
-            return candidate
-
-        if not candidate.exists() and not journal.exists():
-            return candidate
-
-    raise RuntimeError(f"Unable to choose a recovered SQLite database path for {database_path}")
 
 
 def prepare_database_file(app):
@@ -108,20 +83,7 @@ def prepare_database_file(app):
     database_path.parent.mkdir(parents=True, exist_ok=True)
 
     if database_path.exists() and not sqlite_file_is_usable(database_path):
-        recovered_path = choose_recovered_database_path(database_path)
-        if not recovered_path.exists():
-            try:
-                recover_sqlite_file(database_path, recovered_path)
-            except (RuntimeError, sqlite3.Error) as e:
-                app.logger.exception(
-                    "Database recovery failed for %s: %s. Using empty database.",
-                    database_path,
-                    e,
-                )
-                recovered_path = choose_recovered_database_path(database_path)
-
-        app.config["DATABASE_FILE"] = recovered_path.as_posix()
-        app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{recovered_path.as_posix()}"
+        raise RuntimeError("Database integrity check failed. Restore a verified backup before starting CogniCook.")
 
 
 def ensure_recipe_schema():
@@ -132,6 +94,13 @@ def ensure_recipe_schema():
     column_names = {column["name"] for column in inspector.get_columns("recipe")}
     with db.engine.begin() as connection:
         # Keep existing SQLite databases compatible until the project adopts migrations.
+        if "source_id" not in column_names:
+            connection.execute(text("ALTER TABLE recipe ADD COLUMN source_id VARCHAR(100)"))
+        connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_recipe_source_id ON recipe (source_id)"))
+        connection.execute(text(
+            "INSERT INTO recipe_sequence (id, high_water) VALUES (1, (SELECT COALESCE(MAX(id), 0) FROM recipe)) "
+            "ON CONFLICT(id) DO UPDATE SET high_water = MAX(recipe_sequence.high_water, excluded.high_water)"
+        ))
         if "cleaned_ingredients" not in column_names:
             connection.execute(
                 text("ALTER TABLE recipe ADD COLUMN cleaned_ingredients TEXT NOT NULL DEFAULT ''")
@@ -212,6 +181,10 @@ def ensure_operational_indexes():
     inspector = inspect(db.engine)
 
     with db.engine.begin() as connection:
+        if inspector.has_table("login_session"):
+            columns = {column["name"] for column in inspector.get_columns("login_session")}
+            if "credential_digest" not in columns:
+                connection.execute(text("ALTER TABLE login_session ADD COLUMN credential_digest VARCHAR(64) NOT NULL DEFAULT ''"))
         if inspector.has_table("auth_attempt"):
             connection.execute(
                 text(
@@ -236,10 +209,19 @@ def remove_retired_search_activity_schema():
         connection.execute(text("DROP TABLE search_activity"))
 
 
+class CogniCookFlask(Flask):
+    def log_exception(self, exc_info):
+        # Flask otherwise logs an exception before the 500 handler can redact it.
+        self.logger.error("unhandled_error endpoint=%s method=%s error_type=%s",
+            request.endpoint, request.method, exc_info[0].__name__)
+
+
 def create_app(config_object=Config):
-    app = Flask(__name__)
+    app = CogniCookFlask(__name__)
     app.config.from_object(config_object)
     os.makedirs(app.instance_path, exist_ok=True)
+    if sha256(str(app.config.get("SECRET_KEY") or "").encode()).hexdigest() in REVOKED_SECRET_DIGESTS:
+        raise RuntimeError("The configured session key was exposed. Configure a new SECRET_KEY.")
 
     if app.config.get("REQUIRE_SECRET_KEY_FROM_ENV") and not app.config.get("SECRET_KEY_FROM_ENV"):
         raise RuntimeError("SECRET_KEY must be provided via the environment in production.")
@@ -251,9 +233,16 @@ def create_app(config_object=Config):
         trusted_hosts = app.config.get("TRUSTED_HOSTS") or []
         if not trusted_hosts or "*" in trusted_hosts:
             raise RuntimeError("COGNICOOK_TRUSTED_HOSTS must contain explicit production hostnames.")
+        if not app.config.get("PUBLIC_BASE_URL", "").startswith("https://"):
+            raise RuntimeError("PUBLIC_BASE_URL must use HTTPS in production.")
+        if not app.config.get("SMTP_HOST") or not app.config.get("SMTP_FROM"):
+            raise RuntimeError("SMTP_HOST and SMTP_FROM must be configured in production.")
 
     prepare_database_file(app)
 
+    engine_options = dict(app.config.get("SQLALCHEMY_ENGINE_OPTIONS", {}))
+    engine_options["hide_parameters"] = True
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = engine_options
     db.init_app(app)
     login_manager.init_app(app)
     login_manager.session_protection = "strong"
@@ -344,12 +333,11 @@ def create_app(config_object=Config):
 
     def log_security_event(event, **details):
         app.logger.warning(
-            "security_event=%s remote_addr=%s endpoint=%s method=%s path=%s details=%s",
+            "security_event=%s remote_addr=%s endpoint=%s method=%s details=%s",
             event,
             request.remote_addr,
             request.endpoint,
             request.method,
-            request.path,
             details,
         )
 
@@ -375,13 +363,35 @@ def create_app(config_object=Config):
         return attempt_count
 
     def is_auth_rate_limited(email=None):
+        if request.endpoint in {"register", "recover_account"}:
+            now = int(time())
+            ip_window = max(1, app.config.get("AUTH_RATE_LIMIT_WINDOW_SECONDS", 60))
+            account_window = max(1, app.config.get("AUTH_ACCOUNT_LOCKOUT_WINDOW_SECONDS", 900))
+            registration = request.endpoint == "register"
+            limits = [(auth_rate_limit_key(), ip_window, app.config.get(
+                "AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS" if registration else "AUTH_RATE_LIMIT_MAX_ATTEMPTS",
+                20 if registration else 5))]
+            account_key = auth_account_lockout_key(email)
+            if account_key:
+                limits.append((account_key, account_window, app.config.get(
+                    "AUTH_REGISTER_ACCOUNT_LOCKOUT_MAX_ATTEMPTS" if registration else "AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS",
+                    10 if registration else 5)))
+            limited = False
+            # SQLite serializes these writes, so concurrent workers cannot all
+            # pass a separate count/read check before recording their request.
+            for key, window_size, maximum in limits:
+                window = now - now % window_size
+                statement = sqlite_insert(AuthQuota).values(key=key, window=window, count=1)
+                statement = statement.on_conflict_do_update(
+                    index_elements=["key", "window"], set_={"count": AuthQuota.count + 1},
+                    where=AuthQuota.count < maximum)
+                result = db.session.execute(statement)
+                limited = limited or result.rowcount == 0 or maximum <= 0
+            AuthQuota.query.filter(AuthQuota.window < now - max(ip_window, account_window) * 2).delete(synchronize_session=False)
+            db.session.commit()
+            return limited
         key = auth_rate_limit_key()
-        max_attempts = app.config.get(
-            "AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS"
-            if request.endpoint == "register"
-            else "AUTH_RATE_LIMIT_MAX_ATTEMPTS",
-            20 if request.endpoint == "register" else 5,
-        )
+        max_attempts = app.config.get("AUTH_RATE_LIMIT_MAX_ATTEMPTS", 5)
         attempt_count = auth_attempt_count(key, app.config.get("AUTH_RATE_LIMIT_WINDOW_SECONDS", 60))
         if attempt_count >= max_attempts:
             return True
@@ -394,18 +404,14 @@ def create_app(config_object=Config):
             account_key,
             app.config.get("AUTH_ACCOUNT_LOCKOUT_WINDOW_SECONDS", 15 * 60),
         )
-        max_account_attempts = app.config.get(
-            "AUTH_REGISTER_ACCOUNT_LOCKOUT_MAX_ATTEMPTS"
-            if request.endpoint == "register"
-            else "AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS",
-            10 if request.endpoint == "register" else 5,
-        )
+        max_account_attempts = app.config.get("AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS", 5)
         return account_attempt_count >= max_account_attempts
 
     def record_attempt(key):
         db.session.add(AuthAttempt(key=key, attempted_at=time()))
 
     def record_auth_failure(email=None):
+        log_security_event("login_failure" if request.endpoint == "login" else "authentication_failure")
         prune_auth_attempts(
             window_seconds=max(
                 app.config.get("AUTH_RATE_LIMIT_WINDOW_SECONDS", 60),
@@ -433,6 +439,7 @@ def create_app(config_object=Config):
 
     def reset_auth_rate_limits():
         db.session.query(AuthAttempt).delete(synchronize_session=False)
+        db.session.query(AuthQuota).delete(synchronize_session=False)
         db.session.commit()
 
     def validate_url_surface():
@@ -459,6 +466,9 @@ def create_app(config_object=Config):
     @app.before_request
     def validate_url_and_query_parameters():
         validate_url_surface()
+        recipe_id = (request.view_args or {}).get("recipe_id")
+        if recipe_id is not None and not 1 <= recipe_id <= 9223372036854775807:
+            abort(404)
 
     @app.before_request
     def protect_against_csrf():
@@ -472,7 +482,11 @@ def create_app(config_object=Config):
 
         sent_token = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token")
         expected_token = session.get("_csrf_token")
-        if not sent_token or not expected_token or not secrets.compare_digest(sent_token, expected_token):
+        if (
+            not isinstance(sent_token, str) or not isinstance(expected_token, str)
+            or not sent_token.isascii() or not expected_token.isascii()
+            or not secrets.compare_digest(sent_token, expected_token)
+        ):
             log_security_event("csrf_validation_failed")
             abort(400)
 
@@ -480,7 +494,7 @@ def create_app(config_object=Config):
     def set_security_headers(response):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Referrer-Policy"] = "no-referrer"
         if request.endpoint == "static":
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
             response.headers.pop("Pragma", None)
@@ -519,6 +533,7 @@ def create_app(config_object=Config):
     app.jinja_env.globals["query_string"] = query_string
     app.jinja_env.globals["query_string_for"] = query_string_for
     app.extensions["security_tools"] = {
+        "log_security_event": log_security_event,
         "rotate_csrf_token": rotate_csrf_token,
         "is_auth_rate_limited": is_auth_rate_limited,
         "record_auth_failure": record_auth_failure,
@@ -611,12 +626,10 @@ def create_app(config_object=Config):
     def database_error(error):
         db.session.rollback()
         app.logger.error(
-            "database_error endpoint=%s method=%s path=%s error_type=%s",
+            "database_error endpoint=%s method=%s error_type=%s",
             request.endpoint,
             request.method,
-            request.path,
             type(error).__name__,
-            exc_info=(type(error), error, error.__traceback__),
         )
         return render_template(
             "error_view.html",
@@ -629,12 +642,10 @@ def create_app(config_object=Config):
     def server_error(error):
         exception = getattr(error, "original_exception", None) or error
         app.logger.error(
-            "server_error endpoint=%s method=%s path=%s error_type=%s",
+            "server_error endpoint=%s method=%s error_type=%s",
             request.endpoint,
             request.method,
-            request.path,
             type(exception).__name__,
-            exc_info=(type(exception), exception, exception.__traceback__),
         )
         return render_template(
             "error_view.html",

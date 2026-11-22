@@ -1,4 +1,6 @@
 import secrets
+from hashlib import sha256
+from time import time
 from urllib.parse import urlsplit
 
 from flask import abort, current_app, flash, redirect, render_template, request, session, url_for
@@ -10,6 +12,9 @@ from extensions import db
 from models.favorite import Favorite
 from models.recipe import Recipe
 from models.user import User
+from models.account_token import AccountToken
+from services import account_email
+from models.login_session import LoginSession, session_digest, revoke_user_sessions
 from services.recipe_service import (
     DIET_OPTIONS,
     DIFFICULTY_OPTIONS,
@@ -18,8 +23,8 @@ from services.recipe_service import (
     get_filter_options,
     get_similar_recommendations,
     get_strict_recommendations,
+    parse_ingredient_query,
 )
-from utils.ingredient_cleaner import clean_ingredients
 from utils.pagination import paginate_query
 from utils.validators import (
     get_positive_int,
@@ -71,7 +76,10 @@ def _safe_local_path_from_parsed_url(parsed):
 def get_safe_redirect_target(default_endpoint, **values):
     referrer = request.referrer
     if referrer:
-        parsed = urlsplit(referrer)
+        try:
+            parsed = urlsplit(referrer)
+        except ValueError:
+            return url_for(default_endpoint, **values)
         if parsed.scheme in {"http", "https"} and parsed.netloc == request.host:
             target = _safe_local_path_from_parsed_url(parsed)
             if target:
@@ -84,7 +92,10 @@ def get_safe_return_path(value):
     if not value:
         return ""
 
-    parsed = urlsplit(value)
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return ""
     if parsed.scheme or parsed.netloc:
         return ""
 
@@ -109,8 +120,17 @@ def flash_errors(errors):
 
 
 def create_login_session(user, security_tools):
+    token = secrets.token_urlsafe(32)
+    LoginSession.query.filter(LoginSession.expires_at <= time()).delete(synchronize_session=False)
+    db.session.add(LoginSession(
+        token_hash=session_digest(token), user_id=user.id,
+        credential_digest=sha256(user.password_hash.encode()).hexdigest(),
+        expires_at=time() + current_app.permanent_session_lifetime.total_seconds(),
+    ))
+    db.session.commit()
     session.clear()
     login_user(user)
+    session["login_token"] = token
     session.permanent = True
     security_tools["rotate_csrf_token"]()
 
@@ -166,7 +186,7 @@ def validate_search_request(
         flash(empty_message, "warning")
         return None
 
-    normalized_ingredients = clean_ingredients(ingredients_input)
+    normalized_ingredients, ingredients_text = parse_ingredient_query(ingredients_input, known_only=True)
     if not normalized_ingredients:
         flash(no_valid_message, "warning")
         return None
@@ -175,7 +195,7 @@ def validate_search_request(
         flash(MIN_SEARCH_INGREDIENTS_MESSAGE, "warning")
         return None
 
-    return ingredients_input
+    return ingredients_text
 
 
 def get_pagination_args():
@@ -238,6 +258,7 @@ def register_routes(app):
             if user and password_matches:
                 security_tools["clear_auth_failures"](rate_limit_key)
                 create_login_session(user, security_tools)
+                security_tools["log_security_event"]("login_success", user_id=user.id)
                 flash(f"Welcome, {user.username}", "success")
                 redirect_url = auto_save_recipe_after_login(request.form)
                 return redirect(redirect_url)
@@ -246,8 +267,8 @@ def register_routes(app):
             flash("Invalid username or password.", "danger")
 
         return render_template("login_v2.html", title="Login",
-            save_recipe=request.args.get("save_recipe", ""),
-            next_url=request.args.get("next", ""))
+            save_recipe=request.values.get("save_recipe", ""),
+            next_url=get_safe_return_path(request.values.get("next", "")))
 
     @app.route("/register", methods=["GET", "POST"])
     def register():
@@ -286,12 +307,6 @@ def register_routes(app):
             if password != confirm_password:
                 errors.append("Password confirmation does not match.")
 
-            if User.query.filter(db.func.lower(User.name) == username.casefold()).first():
-                errors.append("Username not available.")
-
-            if User.query.filter(db.func.lower(User.email) == email).first():
-                errors.append("Email address already in use. Please log in instead.")
-
             if errors:
                 security_tools["record_auth_failure"](email)
                 flash_errors(errors)
@@ -299,40 +314,94 @@ def register_routes(app):
                     save_recipe=request.form.get("save_recipe", ""),
                     next_url=request.form.get("next", ""))
 
-            user = User(name=username, email=email)
-            user.set_password(password)
-
-            db.session.add(user)
-            try:
-                db.session.commit()
-            except IntegrityError:
-                db.session.rollback()
-                security_tools["record_auth_failure"](email)
-                if User.query.filter(db.func.lower(User.name) == username.casefold()).first():
-                    flash("Username not available.", "danger")
-                elif User.query.filter(db.func.lower(User.email) == email).first():
-                    flash("Email address already in use. Please log in instead.", "danger")
-                else:
-                    flash("Registration could not be completed. Please try again.", "danger")
-                return render_template("register_v2.html", title="Register",
-                    save_recipe=request.form.get("save_recipe", ""),
-                    next_url=request.form.get("next", ""))
-
-            security_tools["clear_auth_failures"](email)
-            create_login_session(user, security_tools)
-            if request.form.get("save_recipe"):
-                redirect_url = auto_save_recipe_after_login(
-                    request.form,
-                    saved_message="Account created successfully! Your recipe has been added to your favorites.",
-                )
-                return redirect(redirect_url)
-            flash("Account created successfully!", "success")
-            redirect_url = auto_save_recipe_after_login(request.form)
-            return redirect(redirect_url)
+            # Do the same expensive work and email delivery for existing and
+            # new identities; only verified mailboxes can claim an account.
+            account_email.issue_account_link("verify", name=username, email=email,
+                password_hash=generate_password_hash(password),
+                save_recipe=(request.form.get("save_recipe", "")[:10]),
+                next_url=get_safe_return_path(request.form.get("next", "")))
+            flash("If this request can be completed, check your email for the next step.", "info")
+            return redirect(url_for("login"))
 
         return render_template("register_v2.html", title="Register",
             save_recipe=request.args.get("save_recipe", ""),
             next_url=request.args.get("next", ""))
+
+    @app.route("/account/verify/<token>", methods=["GET", "POST"])
+    def verify_account(token):
+        record = account_email.find_account_token(token, "verify")
+        if record is None:
+            abort(400)
+        if request.method == "GET":
+            return render_template("account_verify.html", title="Verify your email")
+        return_context = {"save_recipe": record.save_recipe, "next": record.next_url}
+        if not account_email.consume_account_token(record):
+            db.session.rollback()
+            abort(400)
+        existing = User.query.filter(db.or_(db.func.lower(User.email) == record.email,
+            db.func.lower(User.name) == record.name.casefold())).first()
+        if existing:
+            db.session.commit()
+            flash("This account request cannot be completed. Log in, recover your password, or register with a different username.", "info")
+            return redirect(url_for("login"))
+        user = User(name=record.name, email=record.email, password_hash=record.password_hash)
+        db.session.add(user)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            flash("This account request cannot be completed. Please log in or try another username.", "info")
+            return redirect(url_for("login"))
+        create_login_session(user, current_app.extensions["security_tools"])
+        current_app.extensions["security_tools"]["log_security_event"]("account_verified", user_id=user.id)
+        flash("Account created successfully!", "success")
+        return redirect(auto_save_recipe_after_login(return_context))
+
+    @app.route("/account/recovery", methods=["GET", "POST"])
+    def recover_account():
+        if request.method == "POST":
+            email = request.form.get("email", "").strip().lower()
+            if current_app.extensions["security_tools"]["is_auth_rate_limited"](email):
+                abort(429)
+            if not is_valid_email(email):
+                flash("Please enter a valid email address.", "danger")
+            else:
+                user = User.query.filter(db.func.lower(User.email) == email).first()
+                account_email.issue_account_link("reset", email=email, user_id=user.id if user else None)
+                flash("If this request can be completed, check your email for the next step.", "info")
+                return redirect(url_for("login"))
+        return render_template("account_recovery.html", title="Recover your account")
+
+    @app.route("/account/reset/<token>", methods=["GET", "POST"])
+    def reset_password(token):
+        record = account_email.find_account_token(token, "reset")
+        if record is None:
+            abort(400)
+        if request.method == "POST":
+            password = request.form.get("new_password", "")
+            errors = validate_password(password)
+            if password != request.form.get("confirm_password", ""):
+                errors.append("Password confirmation does not match.")
+            if errors:
+                flash_errors(errors)
+            else:
+                if not account_email.consume_account_token(record):
+                    db.session.rollback()
+                    abort(400)
+                user = db.session.get(User, record.user_id) if record.user_id else None
+                if user is None:
+                    db.session.commit()
+                    abort(400)
+                user.set_password(password)
+                revoke_user_sessions(user.id)
+                AccountToken.query.filter_by(email=user.email).delete(synchronize_session=False)
+                db.session.commit()
+                current_app.extensions["security_tools"]["log_security_event"]("password_reset", user_id=user.id)
+                logout_user()
+                session.clear()
+                flash("Password reset. Please log in again on each device.", "success")
+                return redirect(url_for("login"))
+        return render_template("account_password.html", title="Reset password", require_current=False)
 
     @app.route("/dashboard", methods=["GET", "POST"])
     def dashboard():
@@ -489,9 +558,43 @@ def register_routes(app):
             back_url=get_safe_return_path(request.args.get("next")) or get_safe_redirect_target("dashboard"),
         )
 
+    @app.route("/account/password", methods=["GET", "POST"])
+    @login_required
+    def change_password():
+        if request.method == "POST":
+            security_tools = current_app.extensions["security_tools"]
+            key = str(current_user.id)
+            if security_tools["is_auth_rate_limited"](key):
+                abort(429)
+            current_password = request.form.get("current_password", "")
+            new_password = request.form.get("new_password", "")
+            errors = validate_password(new_password)
+            if len(current_password) > 256 or not current_user.check_password(current_password):
+                errors.append("Current password is incorrect.")
+            if new_password != request.form.get("confirm_password", ""):
+                errors.append("Password confirmation does not match.")
+            if errors:
+                security_tools["record_auth_failure"](key)
+                flash_errors(errors)
+            else:
+                current_user.set_password(new_password)
+                revoke_user_sessions(current_user.id)
+                AccountToken.query.filter_by(email=current_user.email).delete(synchronize_session=False)
+                db.session.commit()
+                security_tools["log_security_event"]("password_changed", user_id=current_user.id)
+                logout_user()
+                session.clear()
+                flash("Password changed. Please log in again on each device.", "success")
+                return redirect(url_for("login"))
+        return render_template("account_password.html", title="Change password", require_current=True)
+
     @app.route("/logout", methods=["POST"])
     @login_required
     def logout():
+        digest = session_digest(session.get("login_token"))
+        LoginSession.query.filter_by(token_hash=digest).delete(synchronize_session=False)
+        db.session.commit()
+        current_app.extensions["security_tools"]["log_security_event"]("logout", user_id=current_user.id)
         logout_user()
         session.clear()
         flash("You have been logged out successfully.", "success")

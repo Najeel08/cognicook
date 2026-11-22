@@ -1,4 +1,5 @@
 import logging
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -99,6 +100,9 @@ def normalize_instructions(value):
 
 
 def normalize_row_with_reason(row):
+    source_id = str(row.get("source_id") or "").strip() or None
+    if source_id and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", source_id):
+        return None, "invalid_source_id"
     title = normalize_search_text(row.get("title", ""))
     ingredients = normalize_ingredient_text(row.get("ingredients", ""))
     instructions = normalize_instructions(row.get("instructions", ""))
@@ -137,6 +141,7 @@ def normalize_row_with_reason(row):
         return None, "invalid_cooking_time"
 
     return {
+        "source_id": source_id,
         "title": title,
         "ingredients": ingredients,
         "cleaned_ingredients": ingredients,
@@ -163,6 +168,7 @@ def recipe_identity(row):
 
 def recipe_fingerprint_from_row(row):
     return (
+        row.get("source_id"),
         row["title"].lower(),
         row["ingredients"],
         row.get("cleaned_ingredients") or normalize_ingredient_text(row["ingredients"]),
@@ -176,6 +182,7 @@ def recipe_fingerprint_from_row(row):
 
 def recipe_fingerprint_from_model(recipe):
     return (
+        recipe.source_id,
         recipe.title.lower(),
         recipe.ingredients,
         recipe.cleaned_ingredients or normalize_ingredient_text(recipe.ingredients),
@@ -233,45 +240,49 @@ def replace_recipe_rows(rows, preserve_favorites=True):
     if not rows:
         raise ValueError("Dataset did not produce any valid recipe rows")
 
-    favorite_links = []
-    if preserve_favorites:
-        existing_recipes = {
-            recipe.id: recipe_identity({"title": recipe.title, "ingredients": recipe.ingredients})
-            for recipe in db.session.query(Recipe.id, Recipe.title, Recipe.ingredients).all()
-        }
-        favorite_links = [
-            (favorite.user_id, existing_recipes.get(favorite.recipe_id))
-            for favorite in db.session.query(Favorite.user_id, Favorite.recipe_id).all()
-        ]
-
-    recipes = [Recipe(**row) for row in rows]
-
     try:
-        Favorite.query.delete()
-        Recipe.query.delete()
-        db.session.flush()
-        db.session.add_all(recipes)
-        db.session.flush()
-
-        if preserve_favorites:
-            replacement_ids = {
-                recipe_identity({"title": recipe.title, "ingredients": recipe.ingredients}): recipe.id
-                for recipe in recipes
-            }
-            restored_favorites = [
-                Favorite(user_id=user_id, recipe_id=replacement_ids[identity])
-                for user_id, identity in favorite_links
-                if identity in replacement_ids
-            ]
-            if restored_favorites:
-                db.session.add_all(restored_favorites)
+        existing = Recipe.query.all()
+        by_source = {recipe.source_id: recipe for recipe in existing if recipe.source_id}
+        retained = set()
+        seen_sources = set()
+        for row in rows:
+            source_id = row.get("source_id")
+            if source_id and source_id in seen_sources:
+                raise ValueError("Dataset contains duplicate source IDs")
+            seen_sources.add(source_id)
+            recipe = by_source.get(source_id) if source_id else None
+            if recipe is None:
+                candidates = [item for item in existing if item.id not in retained
+                    and (not source_id or not item.source_id)
+                    and item.title.casefold() == row["title"].casefold()]
+                exact = [item for item in candidates if item.ingredients == row["ingredients"]]
+                candidates = exact or candidates
+                if len(candidates) > 1:
+                    raise ValueError("Ambiguous legacy recipe identity; assign source IDs before importing")
+                recipe = candidates[0] if candidates else None
+            if recipe is None:
+                recipe = Recipe(**row)
+                db.session.add(recipe)
+                db.session.flush()
+            else:
+                for name, value in row.items():
+                    if name != "source_id" or value:
+                        setattr(recipe, name, value)
+            if recipe.id in retained:
+                raise ValueError("Multiple dataset rows identify the same recipe")
+            retained.add(recipe.id)
+        if not preserve_favorites:
+            Favorite.query.delete()
+        for recipe in existing:
+            if recipe.id not in retained:
+                db.session.delete(recipe)
         db.session.commit()
-    except SQLAlchemyError:
+    except (SQLAlchemyError, ValueError):
         db.session.rollback()
         raise
 
     invalidate_recipe_similarity_cache()
-    return len(recipes)
+    return len(rows)
 
 
 def replace_recipe_data(dataset_path, preserve_favorites=True):

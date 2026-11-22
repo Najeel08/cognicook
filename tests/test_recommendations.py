@@ -140,7 +140,7 @@ class TestRecommendations(CogniCookTestCase):
         self.register_user()
         self.login_user()
 
-        response = self.client.get("/recommendations?ingredients=rice,onion,beans")
+        response = self.client.get("/recommendations?ingredients=rice,onion,paneer")
         text = response.get_data(as_text=True)
 
         self.assertIn("No exact recipes found for these ingredients.", text)
@@ -158,7 +158,7 @@ class TestRecommendations(CogniCookTestCase):
             )
             db.session.commit()
 
-        response = self.client.get("/recommendations?ingredients=rice,onion,beans")
+        response = self.client.get("/recommendations?ingredients=rice,onion,paneer")
         text = response.get_data(as_text=True)
         self.assertIn("Rice Kanji", text)
 
@@ -176,7 +176,7 @@ class TestRecommendations(CogniCookTestCase):
         self.register_user()
         self.login_user()
 
-        response = self.client.get("/recommendations?ingredients=spinach,lentil,beans")
+        response = self.client.get("/recommendations?ingredients=rice,lentil,paneer")
         text = response.get_data(as_text=True)
 
         self.assertIn("No exact recipes found for these ingredients.", text)

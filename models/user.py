@@ -1,6 +1,8 @@
+from flask import session
 from flask_login import UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
 from extensions import db, login_manager
+from models.login_session import valid_session
 
 
 class User(UserMixin, db.Model):
@@ -34,4 +36,9 @@ def load_user(user_id):
     except (TypeError, ValueError):
         return None
 
-    return db.session.get(User, normalized_user_id)
+    if not 1 <= normalized_user_id <= 9223372036854775807:
+        return None
+    user = db.session.get(User, normalized_user_id)
+    if user is None or not valid_session(session.get("login_token"), normalized_user_id, user.password_hash):
+        return None
+    return user

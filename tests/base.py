@@ -1,7 +1,10 @@
 import os
 import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit
 
 os.environ["COGNICOOK_SKIP_APP_BOOTSTRAP"] = "1"
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 from pathlib import Path
 import re
@@ -66,6 +69,9 @@ class CogniCookTestCase(unittest.TestCase):
 
     def setUp(self):
         self.client = self.app.test_client()
+        self.mail_patch = patch("services.account_email.send_account_email")
+        self.mail_capture = self.mail_patch.start()
+        self.addCleanup(self.mail_patch.stop)
         with self.app.app_context():
             self.app.extensions["security_tools"]["reset_auth_rate_limits"]()
             db.drop_all()
@@ -133,9 +139,9 @@ class CogniCookTestCase(unittest.TestCase):
         with self.client.session_transaction() as session:
             return session["_csrf_token"]
 
-    def register_user(self, username="tester_user", email="tester@example.com", password="SecurePass8"):
+    def register_user(self, username="tester_user", email="tester@example.com", password="SecurePass8 long kitchen passphrase", verify=True):
         token = self.get_csrf_token("/register")
-        return self.client.post(
+        response = self.client.post(
             "/register",
             data={
                 "username": username,
@@ -147,7 +153,21 @@ class CogniCookTestCase(unittest.TestCase):
             follow_redirects=True,
         )
 
-    def create_user(self, username="tester_user", email="tester@example.com", password="SecurePass8"):
+        if verify and self.mail_capture.called:
+            with self.app.app_context():
+                exists = User.query.filter(db.or_(db.func.lower(User.email) == email.lower(), db.func.lower(User.name) == username.lower())).first()
+            if not exists and b"check your email" in response.data:
+                return self.verify_registration()
+        return response
+
+    def verify_registration(self, follow_redirects=True):
+        body = self.mail_capture.call_args.args[2]
+        link = re.search(r"https?://[^\s]+/account/verify/[^\s]+", body).group()
+        path = urlsplit(link).path
+        token = self.get_csrf_token(path)
+        return self.client.post(path, data={"csrf_token": token}, follow_redirects=follow_redirects)
+
+    def create_user(self, username="tester_user", email="tester@example.com", password="SecurePass8 long kitchen passphrase"):
         with self.app.app_context():
             user = User(name=username, email=email)
             user.set_password(password)
@@ -159,7 +179,7 @@ class CogniCookTestCase(unittest.TestCase):
         token = self.get_csrf_token("/dashboard")
         return self.client.post("/logout", data={"csrf_token": token}, follow_redirects=True)
 
-    def login_user(self, username="tester_user", password="SecurePass8"):
+    def login_user(self, username="tester_user", password="SecurePass8 long kitchen passphrase"):
         token = self.get_csrf_token("/login")
         return self.client.post(
             "/login",

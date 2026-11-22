@@ -135,42 +135,6 @@ function initializeRegisterValidation() {
     const touched = new Set();
     let submitted = false;
 
-    const commonWeakPasswords = new Set([
-        "12345678",
-        "123456789",
-        "1234567890",
-        "password",
-        "password1",
-        "password123",
-        "admin123",
-        "qwerty123",
-        "welcome123",
-        "letmein123",
-        "abc12345",
-        "cognicook",
-        "cognicook123",
-    ]);
-    const keyboardPatterns = ["qwer", "asdf", "zxcv"];
-    const sequentialSources = ["0123456789", "abcdefghijklmnopqrstuvwxyz"];
-
-    function hasSequentialRun(value, runLength = 4) {
-        const lowered = value.toLowerCase();
-        if (keyboardPatterns.some((pattern) => lowered.includes(pattern))) {
-            return true;
-        }
-
-        return sequentialSources.some((source) => {
-            for (let index = 0; index <= source.length - runLength; index += 1) {
-                const sequence = source.slice(index, index + runLength);
-                const reversed = sequence.split("").reverse().join("");
-                if (lowered.includes(sequence) || lowered.includes(reversed)) {
-                    return true;
-                }
-            }
-            return false;
-        });
-    }
-
     function isValidEmail(email) {
         const value = email.trim();
         const localPart = value.split("@", 1)[0];
@@ -193,7 +157,6 @@ function initializeRegisterValidation() {
         const email = (fields.email?.value || "").trim();
         const password = fields.password?.value || "";
         const confirmPassword = fields.confirm_password?.value || "";
-        const loweredPassword = password.toLowerCase();
 
         if (fieldName === "username") {
             if (!username) {
@@ -214,28 +177,10 @@ function initializeRegisterValidation() {
 
         if (fieldName === "password") {
             const messages = [];
-            if (password.length < 8) {
-                messages.push("Minimum 8 characters.");
+            if ([...password].length < 15) {
+                messages.push("Minimum 15 characters. A long passphrase works well.");
             }
-            if (!/[A-Z]/.test(password)) {
-                messages.push("Uppercase required.");
-            }
-            if (!/[a-z]/.test(password)) {
-                messages.push("Lowercase required.");
-            }
-            if (!/\d/.test(password)) {
-                messages.push("One number required.");
-            }
-            if (/(.)\1{3,}/i.test(password)) {
-                messages.push("Avoid repeated sequences like 1111 or aaaa.");
-            }
-            if (hasSequentialRun(loweredPassword)) {
-                messages.push("Avoid obvious sequences like 1234 or abcd.");
-            }
-            if (commonWeakPasswords.has(loweredPassword)) {
-                messages.push("Choose a less common password.");
-            }
-            if (password.length > 256) {
+            if ([...password].length > 256) {
                 messages.push("Password is too long.");
             }
             return messages;
