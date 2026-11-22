@@ -78,12 +78,16 @@ class TestDashboard(CogniCookTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers.get("Location"), "/dashboard")
 
-    def test_primary_button_keeps_original_orange_gradient_with_white_text(self):
+    def test_primary_button_text_has_sufficient_contrast_across_gradient(self):
+        import re
         stylesheet = (BASE_DIR / "static" / "css" / "cognicook.css").read_text(encoding="utf-8")
-
-        self.assertIn(
-            "--primary-gradient: linear-gradient(135deg, #ff8a24 0%, #f97316 50%, #dc5c12 100%);",
-            stylesheet,
-        )
-        self.assertIn("--primary-text: #ffffff;", stylesheet)
-
+        foreground = re.search(r"--primary-text: (#[a-fA-F0-9]{6})", stylesheet).group(1)
+        gradient = re.search(r"--primary-gradient: ([^;]+)", stylesheet).group(1)
+        stops = re.findall(r"#[a-fA-F0-9]{6}", gradient)
+        def luminance(color):
+            rgb = [int(color[i:i+2], 16) / 255 for i in (1, 3, 5)]
+            linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in rgb]
+            return sum(v * weight for v, weight in zip(linear, (.2126, .7152, .0722)))
+        for background in stops:
+            values = sorted([luminance(foreground), luminance(background)])
+            self.assertGreaterEqual((values[1] + .05) / (values[0] + .05), 4.5)
