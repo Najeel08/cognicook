@@ -96,6 +96,16 @@ class TestUtils(CogniCookTestCase):
             [],
         )
 
+    def test_ingredient_measurement_parser_preserves_line_separators(self):
+        records = parse_ingredient_measurements(
+            "Onion: 1 cup\r\nTomato: 2 medium\nSalt: 1 pinch",
+            known_ingredients="onion,tomato,salt",
+        )
+        self.assertEqual(
+            [(record.ingredient, record.display_measurement) for record in records],
+            [("onion", "1 cup"), ("tomato", "2 medium"), ("salt", "1 pinch")],
+        )
+
     def test_pagination_marks_current_and_disabled_controls_for_screen_readers(self):
         self.register_user()
         self.login_user()

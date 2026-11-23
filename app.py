@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 from hashlib import sha256
 from hmac import new as hmac_new
+from ipaddress import ip_address
 from pathlib import Path
 from time import time
 from urllib.parse import urlencode
@@ -18,7 +19,8 @@ from werkzeug.exceptions import SecurityError
 from config import Config, REVOKED_SECRET_DIGESTS
 from extensions import db, login_manager
 from models.auth_attempt import AuthAttempt
-from models.account_token import AccountToken, AuthQuota
+from models.auth_quota import AuthQuota
+from models.recipe import MAX_RECIPE_ID
 from utils.ingredient_cleaner import normalize_ingredient_text
 from utils.validators import is_safe_input
 
@@ -46,7 +48,7 @@ QUERY_PARAM_MAX_LENGTHS = {
     "difficulty": 20,
     "sort": 30,
     "next": 1200,
-    "save_recipe": 10,
+    "save_recipe": len(str(MAX_RECIPE_ID)),
 }
 
 
@@ -233,10 +235,6 @@ def create_app(config_object=Config):
         trusted_hosts = app.config.get("TRUSTED_HOSTS") or []
         if not trusted_hosts or "*" in trusted_hosts:
             raise RuntimeError("COGNICOOK_TRUSTED_HOSTS must contain explicit production hostnames.")
-        if not app.config.get("PUBLIC_BASE_URL", "").startswith("https://"):
-            raise RuntimeError("PUBLIC_BASE_URL must use HTTPS in production.")
-        if not app.config.get("SMTP_HOST") or not app.config.get("SMTP_FROM"):
-            raise RuntimeError("SMTP_HOST and SMTP_FROM must be configured in production.")
 
     prepare_database_file(app)
 
@@ -249,14 +247,11 @@ def create_app(config_object=Config):
 
     asset_versions = {}
 
-    def static_asset_url(filename):
-        """Return a cache-busted URL for a project-owned static asset."""
+    def static_asset_version(filename):
         static_root = Path(app.static_folder).resolve()
         asset_path = (static_root / str(filename)).resolve()
-        try:
-            asset_path.relative_to(static_root)
-        except ValueError:
-            raise ValueError("Static asset path must remain within the static directory.")
+        if not asset_path.is_relative_to(static_root):
+            return None
 
         try:
             stat = asset_path.stat()
@@ -267,9 +262,12 @@ def create_app(config_object=Config):
                 cached = (fingerprint, digest)
                 asset_versions[asset_path] = cached
         except OSError:
-            return url_for("static", filename=filename)
+            return None
 
-        return url_for("static", filename=filename, v=cached[1])
+        return cached[1]
+
+    def static_asset_url(filename):
+        return url_for("static", filename=filename, v=static_asset_version(filename))
 
     @login_manager.unauthorized_handler
     def handle_unauthorized():
@@ -325,8 +323,14 @@ def create_app(config_object=Config):
             return client_ip
 
         forwarded_for = request.headers.get("X-Forwarded-For", "")
-        forwarded_ip = forwarded_for.split(",")[0].strip()
-        return forwarded_ip or client_ip
+        for address in reversed(forwarded_for.split(",")):
+            try:
+                forwarded_ip = str(ip_address(address.strip()))
+            except ValueError:
+                return client_ip
+            if forwarded_ip not in trusted_proxies:
+                return forwarded_ip
+        return client_ip
 
     def auth_rate_limit_key():
         return f"{request.endpoint}:{auth_rate_limit_ip()}"
@@ -341,13 +345,13 @@ def create_app(config_object=Config):
             details,
         )
 
-    def auth_account_lockout_key(email):
-        normalized_email = (email or "").strip().lower()
-        if not normalized_email:
+    def auth_account_lockout_key(identity, *, endpoint=None):
+        normalized = (identity or "").strip().lower()
+        if not normalized:
             return None
         secret_key = str(app.config["SECRET_KEY"]).encode("utf-8")
-        digest = hmac_new(secret_key, normalized_email.encode("utf-8"), "sha256").hexdigest()
-        return f"{request.endpoint}:account:{digest}"
+        digest = hmac_new(secret_key, normalized.encode("utf-8"), "sha256").hexdigest()
+        return f"{endpoint or request.endpoint}:account:{digest}"
 
     def prune_auth_attempts(key=None, window_seconds=None):
         cutoff = time() - (window_seconds or app.config.get("AUTH_RATE_LIMIT_WINDOW_SECONDS", 60))
@@ -363,19 +367,16 @@ def create_app(config_object=Config):
         return attempt_count
 
     def is_auth_rate_limited(email=None):
-        if request.endpoint in {"register", "recover_account"}:
+        if request.endpoint == "register":
             now = int(time())
             ip_window = max(1, app.config.get("AUTH_RATE_LIMIT_WINDOW_SECONDS", 60))
             account_window = max(1, app.config.get("AUTH_ACCOUNT_LOCKOUT_WINDOW_SECONDS", 900))
-            registration = request.endpoint == "register"
             limits = [(auth_rate_limit_key(), ip_window, app.config.get(
-                "AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS" if registration else "AUTH_RATE_LIMIT_MAX_ATTEMPTS",
-                20 if registration else 5))]
+                "AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS", 20))]
             account_key = auth_account_lockout_key(email)
             if account_key:
                 limits.append((account_key, account_window, app.config.get(
-                    "AUTH_REGISTER_ACCOUNT_LOCKOUT_MAX_ATTEMPTS" if registration else "AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS",
-                    10 if registration else 5)))
+                    "AUTH_REGISTER_ACCOUNT_LOCKOUT_MAX_ATTEMPTS", 10)))
             limited = False
             # SQLite serializes these writes, so concurrent workers cannot all
             # pass a separate count/read check before recording their request.
@@ -435,7 +436,6 @@ def create_app(config_object=Config):
         if account_key:
             keys.add(account_key)
         db.session.query(AuthAttempt).filter(AuthAttempt.key.in_(keys)).delete(synchronize_session=False)
-        db.session.commit()
 
     def reset_auth_rate_limits():
         db.session.query(AuthAttempt).delete(synchronize_session=False)
@@ -455,7 +455,7 @@ def create_app(config_object=Config):
                 or len(values) != 1
                 or not is_safe_input(key, max_length=64, allow_path_separators=False)
             ):
-                log_security_event("invalid_query_parameter", parameter=key)
+                log_security_event("invalid_query_parameter")
                 abort(400)
 
             value = values[0]
@@ -467,7 +467,7 @@ def create_app(config_object=Config):
     def validate_url_and_query_parameters():
         validate_url_surface()
         recipe_id = (request.view_args or {}).get("recipe_id")
-        if recipe_id is not None and not 1 <= recipe_id <= 9223372036854775807:
+        if recipe_id is not None and not 1 <= recipe_id <= MAX_RECIPE_ID:
             abort(404)
 
     @app.before_request
@@ -495,8 +495,12 @@ def create_app(config_object=Config):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        if request.endpoint == "static":
-            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        if request.endpoint == "static" and response.status_code in (200, 206, 304):
+            version = request.args.get("v")
+            if version and version == static_asset_version(request.view_args["filename"]):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            else:
+                response.headers["Cache-Control"] = "public, no-cache"
             response.headers.pop("Pragma", None)
             response.headers.pop("Expires", None)
         else:
@@ -538,6 +542,7 @@ def create_app(config_object=Config):
         "is_auth_rate_limited": is_auth_rate_limited,
         "record_auth_failure": record_auth_failure,
         "clear_auth_failures": clear_auth_failures,
+        "auth_account_lockout_key": auth_account_lockout_key,
         "reset_auth_rate_limits": reset_auth_rate_limits,
     }
 
@@ -545,10 +550,11 @@ def create_app(config_object=Config):
         from models.favorite import Favorite
         from models.recipe import Recipe
         from models.user import User
-        from services.recipe_service import invalidate_recipe_similarity_cache
-
-        invalidate_recipe_similarity_cache()
         db.create_all()
+        # Retire account links left by older installations without changing their schema.
+        if inspect(db.engine).has_table("account_token"):
+            with db.engine.begin() as connection:
+                connection.execute(text("DELETE FROM account_token WHERE purpose IN ('verify', 'reset')"))
         ensure_user_schema(app)
         ensure_user_email_schema(app)
         ensure_recipe_schema()

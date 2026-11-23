@@ -77,6 +77,7 @@
           {% if current_user.is_authenticated %}
           <form method="POST" action="{{ url_for('favorite', recipe_id=recipe.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+            <input type="hidden" name="next" value="{{ request.full_path }}" />
             {% if recipe.id in favorite_recipe_ids %}
             <button type="submit" class="btn btn-danger-soft btn-sm" aria-label="Remove {{ recipe.title }} from favorites">Remove</button>
             {% else %}

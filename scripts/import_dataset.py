@@ -5,10 +5,10 @@ import argparse
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(BASE_DIR)
 
-os.environ.setdefault("COGNICOOK_SKIP_APP_BOOTSTRAP", "1")
-os.environ.setdefault("AUTO_BOOTSTRAP_DATA", "0")
+os.environ["COGNICOOK_SKIP_APP_BOOTSTRAP"] = "1"
 
 from app import create_app
+from config import Config
 from services.data_loader import replace_recipe_data
 
 
@@ -24,7 +24,10 @@ def parse_args():
 
 
 def import_dataset(dataset_path=None, preserve_favorites=True):
-    app = create_app()
+    class ImportConfig(Config):
+        AUTO_BOOTSTRAP_DATA = False
+
+    app = create_app(ImportConfig)
 
     with app.app_context():
         path = dataset_path or app.config["DATASET_PATH"]

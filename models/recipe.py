@@ -6,6 +6,8 @@ from utils.ingredient_cleaner import normalize_ingredient_text, clean_ingredient
 from utils.ingredient_measurements import parse_ingredient_measurements
 from utils.instructions import split_instruction_block
 
+MAX_RECIPE_ID = 2**63 - 1
+
 
 class RecipeSequence(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -72,10 +74,6 @@ class Recipe(db.Model):
         self._ingredient_measurement_list_cache_key = cache_key
         self._ingredient_measurement_list_cache = tuple(parsed)
         return list(parsed)
-
-    @property
-    def has_ingredient_measurements(self):
-        return bool(self.ingredient_measurement_list())
 
 
 @event.listens_for(Recipe, "before_insert")

@@ -8,7 +8,31 @@ document.addEventListener("DOMContentLoaded", () => {
     initializeThemeToggle();
     initializePasswordToggles();
     initializeRegisterValidation();
+    initializeChangePasswordValidation();
+    initializeAccountDeletion();
 });
+
+function initializeAccountDeletion() {
+    const dialog = document.querySelector("#delete-account-dialog");
+    if (!dialog) {
+        return;
+    }
+    const trigger = document.querySelector("#open-delete-account");
+    const cancel = document.querySelector("#cancel-delete-account");
+    function openDialog() {
+        dialog.showModal();
+        cancel.focus();
+    }
+    trigger.addEventListener("click", openDialog);
+    cancel.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => {
+        dialog.querySelector("form").reset();
+        trigger.focus();
+    });
+    if (dialog.dataset.openOnLoad === "true") {
+        openDialog();
+    }
+}
 
 function initializeThemeToggle() {
     const toggle = document.querySelector("#theme-toggle");
@@ -107,11 +131,116 @@ function initializePasswordToggles() {
 
         button.addEventListener("click", () => {
             const shouldShow = input.type === "password";
+            const label = button.dataset.passwordLabel || "password";
             input.type = shouldShow ? "text" : "password";
             button.setAttribute("aria-pressed", String(shouldShow));
-            button.setAttribute("aria-label", shouldShow ? "Hide password" : "Show password");
+            button.setAttribute("aria-label", `${shouldShow ? "Hide" : "Show"} ${label}`);
         });
     });
+}
+
+function passwordValidationMessages(password) {
+    const messages = [];
+    const length = [...password].length;
+    if (length < 8) {
+        messages.push("Password must be at least 8 characters long.");
+    }
+    if (length > 256) {
+        messages.push("Password is too long.");
+    }
+    if (!/\p{Lu}/u.test(password)) {
+        messages.push("Password must include at least one uppercase letter.");
+    }
+    if (!/\p{Nd}/u.test(password)) {
+        messages.push("Password must include at least one number.");
+    }
+    if (!/[\p{P}\p{S}]/u.test(password)) {
+        messages.push("Password must include at least one special symbol.");
+    }
+    return messages;
+}
+
+function renderFieldFeedback(input, box, errors, success = "") {
+    const invalid = errors.length > 0;
+    box.replaceChildren();
+    box.classList.toggle("is-visible", invalid || Boolean(success));
+    box.classList.toggle("is-valid", !invalid && Boolean(success));
+    if (!invalid) {
+        input.removeAttribute("aria-invalid");
+        box.textContent = success;
+        return;
+    }
+
+    input.setAttribute("aria-invalid", "true");
+    const list = document.createElement("ul");
+    errors.forEach((message) => {
+        const item = document.createElement("li");
+        item.textContent = message;
+        list.appendChild(item);
+    });
+    box.appendChild(list);
+}
+
+function initializeChangePasswordValidation() {
+    const form = document.querySelector("#change-password-form");
+    if (!form) {
+        return;
+    }
+
+    const current = form.elements.current_password;
+    const password = form.elements.new_password;
+    const confirmation = form.elements.confirm_password;
+    const fields = [current, password, confirmation];
+    const feedback = fields.map((field) => document.getElementById(`${field.id}-feedback`));
+
+    function validateCurrent() {
+        const errors = current.value ? [] : ["Enter your current password."];
+        renderFieldFeedback(current, feedback[0], errors);
+        return errors.length === 0;
+    }
+
+    function validateNew() {
+        const errors = passwordValidationMessages(password.value);
+        if (password.value && password.value === current.value) {
+            errors.push("New password must be different from your current password.");
+        }
+        renderFieldFeedback(password, feedback[1], errors, "Length and character requirements met.");
+        return errors.length === 0;
+    }
+
+    function validateConfirmation() {
+        const errors = [];
+        if (!confirmation.value) {
+            errors.push("Confirm your new password.");
+        } else if (confirmation.value !== password.value) {
+            errors.push("Passwords do not match.");
+        }
+        renderFieldFeedback(confirmation, feedback[2], errors, "Passwords match.");
+        return errors.length === 0;
+    }
+
+    current.addEventListener("input", () => {
+        validateCurrent();
+        if (password.value) {
+            validateNew();
+        }
+    });
+    password.addEventListener("input", () => {
+        validateNew();
+        if (confirmation.value) {
+            validateConfirmation();
+        }
+    });
+    confirmation.addEventListener("input", validateConfirmation);
+    form.addEventListener("submit", (event) => {
+        const valid = [validateCurrent(), validateNew(), validateConfirmation()];
+        const invalidIndex = valid.indexOf(false);
+        if (invalidIndex !== -1) {
+            event.preventDefault();
+            fields[invalidIndex].focus();
+        }
+    });
+    form.querySelector('[aria-invalid="true"]')?.focus();
 }
 
 function initializeRegisterValidation() {
@@ -176,14 +305,7 @@ function initializeRegisterValidation() {
         }
 
         if (fieldName === "password") {
-            const messages = [];
-            if ([...password].length < 15) {
-                messages.push("Minimum 15 characters. A long passphrase works well.");
-            }
-            if ([...password].length > 256) {
-                messages.push("Password is too long.");
-            }
-            return messages;
+            return passwordValidationMessages(password);
         }
 
         if (fieldName === "confirm_password") {
@@ -203,23 +325,7 @@ function initializeRegisterValidation() {
             return;
         }
 
-        box.replaceChildren();
-        input.setAttribute("aria-invalid", String(messages.length > 0));
-
-        if (!messages.length || (!submitted && !touched.has(fieldName))) {
-            box.classList.remove("is-visible");
-            input.removeAttribute("aria-invalid");
-            return;
-        }
-
-        const list = document.createElement("ul");
-        messages.forEach((message) => {
-            const item = document.createElement("li");
-            item.textContent = message;
-            list.appendChild(item);
-        });
-        box.appendChild(list);
-        box.classList.add("is-visible");
+        renderFieldFeedback(input, box, submitted || touched.has(fieldName) ? messages : []);
     }
 
     function validateField(fieldName) {

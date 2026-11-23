@@ -1,4 +1,7 @@
 from time import time
+from unittest.mock import patch
+
+from flask_login.utils import encode_cookie
 
 from models.login_session import LoginSession, session_digest
 from tests.base import CogniCookTestCase, User, db
@@ -6,7 +9,7 @@ from tests.base import CogniCookTestCase, User, db
 
 class TestAuthSessions(CogniCookTestCase):
     original_password = "river meadow lantern velvet"
-    replacement_password = "copper garden lantern meadow"
+    replacement_password = "R7!mK2za"
 
     def setUp(self):
         super().setUp()
@@ -56,18 +59,40 @@ class TestAuthSessions(CogniCookTestCase):
         self.authenticate(self.client)
         cookie_name = self.app.config["SESSION_COOKIE_NAME"]
         old_cookie = self.client.get_cookie(cookie_name).value
+        remember_cookie = self.app.config.get("REMEMBER_COOKIE_NAME", "remember_token")
+        with self.app.app_context():
+            self.client.set_cookie(remember_cookie, encode_cookie(str(self.user_id)))
 
         response = self.client.post(
             "/logout",
             data={"csrf_token": self.csrf_for(self.client, "/dashboard")},
         )
         self.assertEqual(response.status_code, 302)
+        self.assertIsNone(self.client.get_cookie(remember_cookie))
         self.assertEqual(self.client.get("/favorites").status_code, 302)
 
         self.client.set_cookie(cookie_name, old_cookie)
         replay_response = self.client.get("/favorites")
         self.assertEqual(replay_response.status_code, 302)
         self.assertIn("/login", replay_response.headers["Location"])
+
+    def test_login_rejects_a_credential_that_changed_before_session_creation(self):
+        security_tools = self.app.extensions["security_tools"]
+        clear_failures = security_tools["clear_auth_failures"]
+
+        def change_credential_before_login_commit(key):
+            clear_failures(key)
+            db.session.execute(db.update(User).where(User.id == self.user_id).values(
+                password_hash="synthetic-changed-credential",
+            ))
+
+        with patch.dict(security_tools, {"clear_auth_failures": change_credential_before_login_commit}):
+            response = self.login_user(password=self.original_password)
+
+        self.assertIn(b"Invalid username or password", response.data)
+        self.assertEqual(self.client.get("/account").status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(LoginSession.query.filter_by(user_id=self.user_id).count(), 0)
 
     def test_signed_cookie_without_a_server_login_token_is_rejected(self):
         self.authenticate(self.client)
@@ -180,7 +205,7 @@ class TestAuthSessions(CogniCookTestCase):
             self.assertTrue(user.check_password(self.original_password))
             self.assertFalse(user.check_password(self.replacement_password))
 
-    def test_password_change_accepts_a_long_lowercase_passphrase(self):
+    def test_password_change_accepts_an_eight_character_password(self):
         self.authenticate(self.client)
         response = self.change_password()
 

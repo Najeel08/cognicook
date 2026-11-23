@@ -1,0 +1,87 @@
+{% extends "layout.html" %}
+{% macro change_password_field(name, label, autocomplete) %}
+  {% set field_id = name|replace('_', '-') %}
+  {% set messages = (password_errors|default({})).get(name, []) %}
+  {% set toggle_label = 'password confirmation' if name == 'confirm_password' else label|lower %}
+  <label class="field-label" for="{{ field_id }}">{{ label }}</label>
+  <div class="password-field">
+    <input class="form-control" id="{{ field_id }}" name="{{ name }}" type="password"
+           autocomplete="{{ autocomplete }}" maxlength="256" required
+           {% if autocomplete == 'new-password' %}minlength="8"{% endif %}
+           aria-describedby="{{ field_id }}-feedback{% if name == 'new_password' %} password-rules{% endif %}"
+           {% if messages %}aria-invalid="true"{% endif %}>
+    <button type="button" class="password-toggle" data-password-toggle
+            data-password-label="{{ toggle_label }}" aria-controls="{{ field_id }}"
+            aria-label="Show {{ toggle_label }}" aria-pressed="false">
+      <span class="password-toggle-icon" aria-hidden="true"></span>
+    </button>
+  </div>
+  <div id="{{ field_id }}-feedback" class="field-feedback{% if messages %} is-visible{% endif %}"
+       aria-live="polite">
+    {% if messages %}
+    <ul>
+      {% for message in messages %}<li>{{ message }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% if name == 'new_password' %}
+  <p class="form-hint mb-0" id="password-rules">Use 8 to 256 characters, including an uppercase letter, a number, and a special symbol. Avoid common passwords.</p>
+  {% endif %}
+{% endmacro %}
+
+{% block content %}
+<div class="account-page mx-auto mt-4">
+  <h1>My Account</h1>
+  <p class="lead-copy">Manage your profile, password, and account settings.</p>
+
+  <section class="glass-panel" aria-labelledby="account-details-title">
+    <h2 id="account-details-title">Account Details</h2>
+    <dl class="mb-0">
+      {% if current_user.username %}
+      <dt>Username</dt>
+      <dd>{{ current_user.username }}</dd>
+      {% endif %}
+      {% if current_user.email %}
+      <dt>Email address</dt>
+      <dd>{{ current_user.email }}</dd>
+      {% endif %}
+    </dl>
+  </section>
+
+  <section class="glass-panel" aria-labelledby="change-password-title">
+    <h2 id="change-password-title">Change Password</h2>
+    <form method="post" action="{{ url_for('change_password') }}" class="auth-form" id="change-password-form" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ change_password_field('current_password', 'Current password', 'current-password') }}
+      {{ change_password_field('new_password', 'New password', 'new-password') }}
+      {{ change_password_field('confirm_password', 'Confirm new password', 'new-password') }}
+      <button type="submit" class="btn btn-neon-primary mt-3">Save password</button>
+    </form>
+  </section>
+
+  <section class="glass-panel account-danger" aria-labelledby="account-deletion-title">
+    <h2 id="account-deletion-title">Account Deletion</h2>
+    <p>Permanently delete your account and associated personal data. This action cannot be undone.</p>
+    <button type="button" class="btn btn-danger-soft" id="open-delete-account">Delete Account</button>
+    <noscript><p>Enable JavaScript to open the account deletion confirmation dialog.</p></noscript>
+  </section>
+
+  <dialog class="glass-panel account-delete-dialog" id="delete-account-dialog"
+          aria-labelledby="delete-account-title" aria-describedby="delete-account-warning"
+          {% if delete_error %}data-open-on-load="true"{% endif %}>
+    <h2 id="delete-account-title">Delete Account</h2>
+    <p id="delete-account-warning">Your account and associated personal data will be permanently deleted. This action cannot be undone.</p>
+    {% if delete_error %}<p role="alert">Deletion was not completed. Check the password and try again, or cancel.</p>{% endif %}
+    <form method="post" action="{{ url_for('delete_account') }}" class="auth-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="field-label" for="delete-current-password">Current password</label>
+      <input class="form-control" id="delete-current-password" name="current_password"
+             type="password" autocomplete="current-password" maxlength="256" required>
+      <div class="button-row mt-3">
+        <button type="button" class="btn btn-neon-secondary" id="cancel-delete-account" autofocus>Cancel</button>
+        <button type="submit" class="btn btn-danger-soft" name="confirm_delete" value="yes">Confirm Delete</button>
+      </div>
+    </form>
+  </dialog>
+</div>
+{% endblock %}

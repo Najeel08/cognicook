@@ -56,6 +56,7 @@
           <a href="{{ url_for('recipe_detail', recipe_id=recipe.id, next=request.full_path) }}" class="btn btn-neon-secondary btn-sm">View</a>
           <form method="POST" action="{{ url_for('remove_favorite', recipe_id=recipe.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+            <input type="hidden" name="next" value="{{ request.full_path }}" />
             <button type="submit" class="btn btn-danger-soft btn-sm" aria-label="Remove {{ recipe.title }} from favorites">Remove</button>
           </form>
         </div>

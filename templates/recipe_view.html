@@ -37,11 +37,13 @@
         {% if is_favorite %}
         <form method="POST" action="{{ url_for('favorite', recipe_id=recipe.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+          <input type="hidden" name="next" value="{{ request.full_path }}" />
           <button type="submit" class="btn btn-danger-soft w-100">Remove from Favorites</button>
         </form>
         {% else %}
         <form method="POST" action="{{ url_for('favorite', recipe_id=recipe.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+          <input type="hidden" name="next" value="{{ request.full_path }}" />
           <button type="submit" class="btn btn-neon-primary w-100">Save to Favorites</button>
         </form>
         {% endif %}

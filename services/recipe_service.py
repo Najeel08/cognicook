@@ -2,6 +2,7 @@ import re
 import threading
 from difflib import get_close_matches
 
+from flask import current_app, has_app_context
 from sqlalchemy import event
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -56,16 +57,6 @@ GENERIC_HEAD_ALIASES = {
     "olives": {"olive", "olives"},
 }
 
-_similarity_cache = {
-    "vocab_built": False,
-    "index_built": False,
-    "recipe_ids": (),
-    "recipe_positions": {},
-    "vectorizer": None,
-    "matrix": None,
-    "ingredient_vocabulary": frozenset(),
-    "max_ingredient_words": 1,
-}
 _similarity_cache_lock = threading.RLock()
 
 WORD_PATTERN = re.compile(r"[a-z]+")
@@ -74,15 +65,9 @@ TITLE_MATCH_THRESHOLD = 0.75
 
 
 def invalidate_recipe_similarity_cache(*_args, **_kwargs):
-    with _similarity_cache_lock:
-        _similarity_cache["vocab_built"] = False
-        _similarity_cache["index_built"] = False
-        _similarity_cache["recipe_ids"] = ()
-        _similarity_cache["recipe_positions"] = {}
-        _similarity_cache["vectorizer"] = None
-        _similarity_cache["matrix"] = None
-        _similarity_cache["ingredient_vocabulary"] = frozenset()
-        _similarity_cache["max_ingredient_words"] = 1
+    if has_app_context():
+        with _similarity_cache_lock:
+            current_app.extensions.pop("recipe_similarity_cache", None)
 
 
 @event.listens_for(Recipe, "after_insert")
@@ -106,8 +91,9 @@ def normalize_query_words(value):
 
 def get_ingredient_vocabulary():
     with _similarity_cache_lock:
-        if _similarity_cache["vocab_built"]:
-            return _similarity_cache["ingredient_vocabulary"], _similarity_cache["max_ingredient_words"]
+        cache = current_app.extensions.setdefault("recipe_similarity_cache", {})
+        if "ingredient_vocabulary" in cache:
+            return cache["ingredient_vocabulary"]
 
         recipes = Recipe.query.order_by(Recipe.id.asc()).all()
         vocabulary = {
@@ -123,10 +109,8 @@ def get_ingredient_vocabulary():
         )
         max_words = max((len(ingredient.split()) for ingredient in vocabulary), default=1)
 
-        _similarity_cache["ingredient_vocabulary"] = frozenset(vocabulary)
-        _similarity_cache["max_ingredient_words"] = max_words
-        _similarity_cache["vocab_built"] = True
-        return _similarity_cache["ingredient_vocabulary"], _similarity_cache["max_ingredient_words"]
+        cache["ingredient_vocabulary"] = (frozenset(vocabulary), max_words)
+        return cache["ingredient_vocabulary"]
 
 
 def extract_known_ingredients(text, vocabulary, max_words):
@@ -242,10 +226,6 @@ def entered_user_ingredient_set(user_ingredients):
     return set(user_ingredients) - BASIC_INGREDIENTS
 
 
-def matching_user_ingredient_set(user_ingredients):
-    return entered_user_ingredient_set(user_ingredients)
-
-
 def recipe_query_text(recipe):
     required_ingredients = sorted(required_recipe_ingredients(recipe))
     return ingredient_feature_text(required_ingredients)
@@ -273,30 +253,21 @@ def best_title_relevance_score(recipe, *query_texts):
 
 def build_similarity_index():
     with _similarity_cache_lock:
-        if _similarity_cache["index_built"]:
-            return _similarity_cache.copy()
+        cache = current_app.extensions.setdefault("recipe_similarity_cache", {})
+        if "similarity_index" in cache:
+            return cache["similarity_index"]
 
         recipes = Recipe.query.order_by(Recipe.id.asc()).all()
-        if not recipes:
-            _similarity_cache["index_built"] = True
-            return _similarity_cache.copy()
-
         recipe_texts = [recipe_query_text(recipe) for recipe in recipes]
-        if not any(recipe_texts):
-            _similarity_cache["index_built"] = True
-            _similarity_cache["recipe_ids"] = tuple(recipe.id for recipe in recipes)
-            _similarity_cache["recipe_positions"] = {recipe.id: index for index, recipe in enumerate(recipes)}
-            return _similarity_cache.copy()
-
         vectorizer = TfidfVectorizer()
-        matrix = vectorizer.fit_transform(recipe_texts)
-
-        _similarity_cache["recipe_ids"] = tuple(recipe.id for recipe in recipes)
-        _similarity_cache["recipe_positions"] = {recipe.id: index for index, recipe in enumerate(recipes)}
-        _similarity_cache["vectorizer"] = vectorizer
-        _similarity_cache["matrix"] = matrix
-        _similarity_cache["index_built"] = True
-        return _similarity_cache.copy()
+        analyzer = vectorizer.build_analyzer()
+        matrix = vectorizer.fit_transform(recipe_texts) if any(map(analyzer, recipe_texts)) else None
+        cache["similarity_index"] = {
+            "recipe_positions": {recipe.id: index for index, recipe in enumerate(recipes)},
+            "vectorizer": vectorizer if matrix is not None else None,
+            "matrix": matrix,
+        }
+        return cache["similarity_index"]
 
 
 def score_recipes_by_similarity(user_ingredients):
@@ -329,14 +300,13 @@ def apply_similar_filters(filters):
 
 
 def sort_strict_matches(matches, user_ingredients, ingredients_text, normalized_input):
-    user_ingredient_set = matching_user_ingredient_set(user_ingredients)
-    entered_ingredient_set = entered_user_ingredient_set(user_ingredients)
+    user_ingredient_set = entered_user_ingredient_set(user_ingredients)
     similarity_scores = score_recipes_by_similarity(user_ingredients)
 
     def sort_key(recipe):
         recipe_ingredients = required_recipe_ingredients(recipe)
         matched_count = len(matched_recipe_ingredients(recipe_ingredients, user_ingredient_set))
-        query_coverage = min(1.0, matched_count / len(entered_ingredient_set)) if entered_ingredient_set else 0.0
+        query_coverage = min(1.0, matched_count / len(user_ingredient_set)) if user_ingredient_set else 0.0
         return (
             -matched_count,
             -query_coverage,
@@ -407,7 +377,7 @@ def relevance_value(match_ratio, query_coverage, similarity_score, missing_count
 
 def get_strict_recommendations(ingredients_text, page, per_page, diet="", difficulty=""):
     user_ingredients, normalized_input = parse_ingredient_query(ingredients_text)
-    user_ingredient_set = matching_user_ingredient_set(user_ingredients)
+    user_ingredient_set = entered_user_ingredient_set(user_ingredients)
     matches = []
     seen_recipes = set()
 
@@ -426,7 +396,7 @@ def get_strict_recommendations(ingredients_text, page, per_page, diet="", diffic
             recipe_required = required_recipe_ingredients(recipe)
             if not recipe_required:
                 continue
-            if recipe_required and not missing_recipe_ingredients(recipe_required, user_ingredient_set):
+            if not missing_recipe_ingredients(recipe_required, user_ingredient_set):
                 matches.append(recipe)
                 seen_recipes.add(recipe_key)
 
@@ -440,8 +410,7 @@ def get_strict_recommendations(ingredients_text, page, per_page, diet="", diffic
 
 def get_similar_recommendations(ingredients_text, filters, page, per_page, max_missing=5):
     user_ingredients, normalized_input = parse_ingredient_query(ingredients_text)
-    user_ingredient_set = matching_user_ingredient_set(user_ingredients)
-    entered_ingredient_set = entered_user_ingredient_set(user_ingredients)
+    user_ingredient_set = entered_user_ingredient_set(user_ingredients)
 
     if not user_ingredients:
         return {
@@ -478,16 +447,14 @@ def get_similar_recommendations(ingredients_text, filters, page, per_page, max_m
         match_ratio = match_count / required_count if required_count else 0.0
         missing_count = len(missing)
         similarity_score = similarity_scores.get(recipe.id, 0.0)
-        query_coverage = min(1.0, match_count / len(entered_ingredient_set)) if entered_ingredient_set else 0.0
-        is_primary_ingredient_match = bool(entered_ingredient_set) and len(entered_ingredient_set) <= 2 and query_coverage >= 1.0
-        is_complete_query_match = bool(entered_ingredient_set) and len(entered_ingredient_set) <= 4 and query_coverage >= 1.0
+        query_coverage = min(1.0, match_count / len(user_ingredient_set)) if user_ingredient_set else 0.0
+        is_complete_query_match = len(user_ingredient_set) <= 4 and query_coverage >= 1.0
 
         if not 1 <= missing_count <= max_missing:
             continue
 
         is_strong_match = (
             is_title_match
-            or is_primary_ingredient_match
             or is_complete_query_match
             or match_count >= MIN_SIMILAR_MATCH_COUNT
             or match_ratio >= MIN_SIMILAR_MATCH_RATIO
@@ -512,7 +479,6 @@ def get_similar_recommendations(ingredients_text, filters, page, per_page, max_m
                 "missing": missing,
                 "matched": matched,
                 "score": similarity_score,
-                "title_score": title_score,
                 "match_count": match_count,
                 "match_ratio": match_ratio,
                 "missing_count": missing_count,

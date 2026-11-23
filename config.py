@@ -87,14 +87,6 @@ class Config:
     TRUSTED_HOSTS = TRUSTED_HOSTS or None
     DATASET_PATH = DATASET_PATH.as_posix()
     AUTO_BOOTSTRAP_DATA = os.environ.get("AUTO_BOOTSTRAP_DATA", DEFAULT_AUTO_BOOTSTRAP_DATA) == "1"
-    PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "http://localhost:5000")
-    SMTP_HOST = os.environ.get("SMTP_HOST", "")
-    SMTP_PORT = parse_nonnegative_int(os.environ.get("SMTP_PORT"), 587)
-    SMTP_FROM = os.environ.get("SMTP_FROM", "")
-    SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "")
-    SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
-    SMTP_USE_SSL = os.environ.get("SMTP_USE_SSL", "0") == "1"
-    ACCOUNT_TOKEN_TTL_SECONDS = 1800
     RESULTS_PER_PAGE = 12
     MAX_PER_PAGE = 24
     AUTH_RATE_LIMIT_WINDOW_SECONDS = 60

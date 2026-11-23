@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -105,19 +106,14 @@ class TestSecurity(CogniCookTestCase):
         response = self.client.get("/static/js/theme-init.js")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers.get("Cache-Control"), "public, max-age=31536000, immutable")
+        self.assertEqual(response.headers.get("Cache-Control"), "public, no-cache")
         self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
         self.assertNotEqual(response.headers.get("Pragma"), "no-cache")
         response.close()
 
         response = self.client.get("/static/css/bootstrap.min.css")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers.get("Cache-Control"), "public, max-age=31536000, immutable")
-        response.close()
-
-        response = self.client.get("/static/js/bootstrap.bundle.min.js")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers.get("Cache-Control"), "public, max-age=31536000, immutable")
+        self.assertEqual(response.headers.get("Cache-Control"), "public, no-cache")
         response.close()
 
         response = self.client.get("/static/js/cognicook.js")
@@ -162,9 +158,6 @@ class TestSecurity(CogniCookTestCase):
             REQUIRE_SECRET_KEY_FROM_ENV = True
             SESSION_COOKIE_SECURE = True
             TRUSTED_HOSTS = ["cognicook.example"]
-            PUBLIC_BASE_URL = "https://cognicook.example"
-            SMTP_HOST = "smtp.example.test"
-            SMTP_FROM = "accounts@example.test"
             SQLALCHEMY_DATABASE_URI = "sqlite://"
             SQLALCHEMY_TRACK_MODIFICATIONS = False
             SQLALCHEMY_ENGINE_OPTIONS = {
@@ -193,6 +186,10 @@ class TestSecurity(CogniCookTestCase):
             create_app(MissingHostsConfig)
         with self.assertRaisesRegex(RuntimeError, "explicit production hostnames"):
             create_app(WildcardHostsConfig)
+        production_app = create_app(ProductionConfig)
+        with production_app.app_context():
+            self.assertTrue(production_app.config["SESSION_COOKIE_SECURE"])
+            db.engine.dispose()
 
         production_app = create_app(ProductionConfig)
         try:
@@ -247,6 +244,10 @@ class TestSecurity(CogniCookTestCase):
         self.assertRegex(body, r'/static/js/theme-init\.js\?v=[0-9a-f]{12}')
         self.assertRegex(body, r'/static/css/bootstrap\.min\.css\?v=[0-9a-f]{12}')
         self.assertRegex(body, r'/static/css/cognicook\.css\?v=[0-9a-f]{12}')
-        self.assertRegex(body, r'/static/js/bootstrap\.bundle\.min\.js\?v=[0-9a-f]{12}')
         self.assertRegex(body, r'/static/js/cognicook\.js\?v=[0-9a-f]{12}')
+        url = re.search(r'/static/js/cognicook\.js\?v=[0-9a-f]{12}', body).group()
+        with self.client.get(url) as asset:
+            self.assertEqual(asset.headers.get("Cache-Control"), "public, max-age=31536000, immutable")
+        with self.client.get("/static/js/cognicook.js?v=expired") as asset:
+            self.assertEqual(asset.headers.get("Cache-Control"), "public, no-cache")
 

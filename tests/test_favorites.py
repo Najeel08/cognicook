@@ -9,6 +9,18 @@ from tests.base import (
 
 
 class TestFavorites(CogniCookTestCase):
+    def test_favorite_returns_to_search_filters_without_referrer(self):
+        self.register_user()
+        path = "/recommendations?ingredients=onion,tomato,potato,oil&diet=veg"
+        page = self.client.get(path)
+        self.assertIn(b'name="next" value="/recommendations?ingredients=onion,tomato,potato,oil&amp;diet=veg"', page.data)
+        response = self.client.post("/favorite/1", data={
+            "csrf_token": self.get_csrf_token(path), "next": path,
+        }, follow_redirects=True)
+        self.assertEqual(response.request.path, "/recommendations")
+        self.assertEqual(response.request.args["diet"], "veg")
+        self.assertIn(b"was saved to favorites", response.data)
+
     def test_favorite_requires_post_and_toggles_saved_state(self):
         self.register_user()
         self.login_user()

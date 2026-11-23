@@ -104,18 +104,18 @@ def _measurements_from_sequence(value):
 
 
 def _measurements_from_text(value):
-    text = _clean_text(value)
+    text = str(value or "").strip()
     if not text:
         return []
 
     if text[0] in "[{":
         try:
             return parse_ingredient_measurements(json.loads(text))
-        except (TypeError, ValueError, json.JSONDecodeError):
+        except (TypeError, ValueError):
             return []
 
     records = []
-    for chunk in re.split(r"\s*(?:;|\||\n)\s*", text):
+    for chunk in re.split(r"\s*[;|\r\n]+\s*", text):
         if not chunk:
             continue
         if ":" in chunk:

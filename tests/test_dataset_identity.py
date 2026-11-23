@@ -1,3 +1,6 @@
+from unittest.mock import patch
+
+from pandas import DataFrame
 from sqlalchemy import text
 
 from tests.base import CogniCookTestCase, Favorite, IntegrityError, Recipe, db, replace_recipe_rows
@@ -16,6 +19,37 @@ def dataset_row(source_id, title, ingredients="onion,tomato,potato,salt,oil"):
 
 
 class TestDatasetIdentity(CogniCookTestCase):
+    def test_bootstrap_applies_title_capitalization_edits(self):
+        from services.data_loader import bootstrap_recipe_data
+
+        with self.app.app_context():
+            replace_recipe_rows([dataset_row("curry-a", "sample curry")])
+            recipe_id = Recipe.query.one().id
+            with patch("services.data_loader.load_dataset_rows", return_value=[
+                dataset_row("curry-a", "Sample Curry"),
+            ]):
+                self.assertEqual(bootstrap_recipe_data("unused-fixture-path.csv"), 1)
+            self.assertEqual(db.session.get(Recipe, recipe_id).title, "Sample Curry")
+
+    def test_import_rejects_invalid_rows_before_replacing_recipes_or_favorites(self):
+        from services.data_loader import bootstrap_recipe_data, replace_recipe_data
+        from tests.base import BASE_DIR
+
+        user_id = self.create_user()
+        rows = [dataset_row("new-a", "New Recipe"), dataset_row("new-b", "")]
+        with self.app.app_context():
+            recipe = Recipe.query.filter_by(title="Simple Curry").one()
+            db.session.add(Favorite(user_id=user_id, recipe_id=recipe.id))
+            db.session.commit()
+            original_ids = {item.id for item in Recipe.query.all()}
+            with patch("services.data_loader.pd.read_csv", return_value=DataFrame(rows)):
+                for import_data in (bootstrap_recipe_data, replace_recipe_data):
+                    with self.subTest(importer=import_data.__name__):
+                        with self.assertRaisesRegex(ValueError, "No recipes were changed"):
+                            import_data(BASE_DIR / "dataset" / "recipes.csv")
+                        self.assertEqual({item.id for item in Recipe.query.all()}, original_ids)
+                        self.assertEqual(Favorite.query.one().recipe_id, recipe.id)
+
     def test_migration_records_legacy_highest_id_before_any_recipe_is_removed(self):
         from app import ensure_recipe_schema
         from models.recipe import RecipeSequence

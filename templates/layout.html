@@ -29,8 +29,8 @@
 
           <div class="topbar-actions">
           {% if current_user.is_authenticated %}
-            <a href="{{ url_for('change_password') }}" class="btn btn-neon-secondary">Password</a>
             <a href="{{ url_for('dashboard') }}" class="btn btn-neon-secondary" {% if request.endpoint == "dashboard" %}aria-current="page"{% endif %}>Dashboard</a>
+            <a href="{{ url_for('account') }}" class="btn btn-neon-secondary" {% if request.endpoint in ["account", "change_password", "delete_account"] %}aria-current="page"{% endif %}>Account</a>
             <a href="{{ url_for('favorites') }}" class="btn btn-neon-secondary" {% if request.endpoint == "favorites" %}aria-current="page"{% endif %}>Favorites</a>
           {% else %}
             <a href="{{ url_for('dashboard') }}" class="btn btn-neon-secondary" {% if request.endpoint == "dashboard" %}aria-current="page"{% endif %}>Dashboard</a>
@@ -74,7 +74,6 @@
       </main>
     </div>
 
-    <script src="{{ static_asset_url('js/bootstrap.bundle.min.js') }}"></script>
     <script src="{{ static_asset_url('js/cognicook.js') }}"></script>
   </body>
 </html>

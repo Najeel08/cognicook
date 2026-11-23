@@ -102,10 +102,26 @@ class TestRecommendations(CogniCookTestCase):
             with isolated_app.app_context():
                 self.assertEqual(Recipe.query.count(), 0)
                 self.assertNotIn("rarepepper", get_ingredient_vocabulary()[0])
+            with self.app.app_context():
+                self.assertIn("rarepepper", get_ingredient_vocabulary()[0])
         finally:
             with isolated_app.app_context():
                 db.session.remove()
                 db.engine.dispose()
+
+    def test_single_letter_ingredients_do_not_break_similarity_index(self):
+        from services.data_loader import replace_recipe_rows
+
+        with self.app.app_context():
+            replace_recipe_rows([{
+                "title": "Imported Dish", "ingredients": "q,x,z",
+                "instructions": "Cook ingredients.", "diet_type": "veg",
+                "difficulty": "easy", "cooking_time": 10,
+            }])
+
+        response = self.client.get("/recommendations", query_string={"ingredients": "q,x,z"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Imported Dish", response.data)
 
     def test_strict_recommendations_rank_more_complete_exact_matches_first(self):
         with self.app.app_context():

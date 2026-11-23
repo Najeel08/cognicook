@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from unicodedata import category
 from urllib.parse import unquote
 
 EMAIL_PATTERN = re.compile(
@@ -12,7 +13,7 @@ USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
 CONTROL_CHARACTER_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 TRAVERSAL_SEGMENT_PATTERN = re.compile(r"(^|[\\/,&;=\s])\.\.($|[\\/,&;=\s])")
 
-# Public SecLists common-password corpus; provenance is in README.md.
+# SecLists common-password corpus. See common_passwords.LICENSE.
 COMMON_WEAK_PASSWORDS = frozenset(
     line.casefold() for line in Path(__file__).with_name("common_passwords.txt").read_text(encoding="utf-8").splitlines()
 ) | {"cognicook", "cognicook123", "password123", "welcome123", "letmein123", "qwerty123"}
@@ -90,10 +91,17 @@ def is_valid_username(value):
 def validate_password(password):
     value = password or ""
     errors = []
-    if len(value) < 15:
-        errors.append("Password must be at least 15 characters long.")
+    if len(value) < 8:
+        errors.append("Password must be at least 8 characters long.")
     if len(value) > 256:
-        errors.append("Password is too long.")
+        return ["Password is too long."]
+    categories = {category(character) for character in value}
+    if "Lu" not in categories:
+        errors.append("Password must include at least one uppercase letter.")
+    if "Nd" not in categories:
+        errors.append("Password must include at least one number.")
+    if not any(kind.startswith(("P", "S")) for kind in categories):
+        errors.append("Password must include at least one special symbol.")
     if value.casefold() in COMMON_WEAK_PASSWORDS:
         errors.append("Password is too common. Please choose a stronger password.")
     return errors

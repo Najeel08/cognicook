@@ -819,6 +819,34 @@ textarea.form-control {
     justify-self: center;
 }
 
+.account-page {
+    max-width: 48rem;
+    min-width: 0;
+}
+
+.account-page dd {
+    overflow-wrap: anywhere;
+}
+
+.account-danger {
+    border-color: var(--danger-border);
+}
+
+.account-delete-dialog {
+    position: fixed;
+    margin: auto;
+    width: min(32rem, calc(100% - 2rem));
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+    background: var(--bg-main);
+    color: var(--text-main);
+    border-color: var(--danger-border);
+}
+
+.account-delete-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.65);
+}
+
 .auth-card h2 {
     text-align: center;
 }
@@ -1518,6 +1546,10 @@ textarea.form-control {
 
 .field-feedback.is-visible {
     display: block;
+}
+
+.field-feedback.is-valid {
+    color: var(--text-main);
 }
 
 .field-feedback ul {

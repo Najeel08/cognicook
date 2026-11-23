@@ -169,7 +169,7 @@ def recipe_identity(row):
 def recipe_fingerprint_from_row(row):
     return (
         row.get("source_id"),
-        row["title"].lower(),
+        row["title"],
         row["ingredients"],
         row.get("cleaned_ingredients") or normalize_ingredient_text(row["ingredients"]),
         row["instructions"],
@@ -183,7 +183,7 @@ def recipe_fingerprint_from_row(row):
 def recipe_fingerprint_from_model(recipe):
     return (
         recipe.source_id,
-        recipe.title.lower(),
+        recipe.title,
         recipe.ingredients,
         recipe.cleaned_ingredients or normalize_ingredient_text(recipe.ingredients),
         recipe.instructions,
@@ -194,7 +194,7 @@ def recipe_fingerprint_from_model(recipe):
     )
 
 
-def load_dataset_rows(dataset_path):
+def load_dataset_rows(dataset_path, *, reject_invalid=False):
     path = validate_dataset_path(dataset_path)
     if not path.exists():
         raise FileNotFoundError(f"Dataset not found: {path}")
@@ -232,6 +232,8 @@ def load_dataset_rows(dataset_path):
             sum(skipped_counts.values()),
             skipped_summary,
         )
+        if reject_invalid and any(reason != "duplicate_recipe" for reason in skipped_counts):
+            raise ValueError(f"Dataset contains invalid recipes ({skipped_summary}). No recipes were changed.")
 
     return normalized_rows
 
@@ -286,12 +288,12 @@ def replace_recipe_rows(rows, preserve_favorites=True):
 
 
 def replace_recipe_data(dataset_path, preserve_favorites=True):
-    rows = load_dataset_rows(dataset_path)
+    rows = load_dataset_rows(dataset_path, reject_invalid=True)
     return replace_recipe_rows(rows, preserve_favorites=preserve_favorites)
 
 
 def bootstrap_recipe_data(dataset_path):
-    rows = load_dataset_rows(dataset_path)
+    rows = load_dataset_rows(dataset_path, reject_invalid=True)
     existing_rows = Recipe.query.order_by(Recipe.id.asc()).all()
     if not existing_rows:
         return replace_recipe_rows(rows, preserve_favorites=True)
