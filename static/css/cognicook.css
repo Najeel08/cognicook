@@ -23,11 +23,9 @@
     --text-soft: #e6d8c7;
     --heading: #fffaf3;
     --accent-orange: #f97316;
-    --accent-orange-deep: #dc5c12;
     --accent-gold: #ffb26a;
     --accent-green: #8fcf87;
     --accent-blue: #58a8ff;
-    --accent-red: #ef6f6c;
     --cream: #fff7ea;
     --line: rgba(255, 244, 232, 0.14);
     --surface-soft: rgba(255, 244, 232, 0.045);
@@ -35,7 +33,7 @@
     --surface-border: rgba(255, 244, 232, 0.14);
     --surface-border-strong: rgba(255, 178, 106, 0.34);
     --input-bg: rgba(9, 13, 18, 0.52);
-    --input-border: rgba(255, 244, 232, 0.17);
+    --input-border: #817a71;
     --input-placeholder: rgba(197, 184, 167, 0.78);
     --input-focus-border: rgba(249, 115, 22, 0.62);
     --input-focus-shadow: 0 0 0 0.2rem rgba(249, 115, 22, 0.18);
@@ -48,29 +46,20 @@
     --danger-bg: rgba(239, 111, 108, 0.12);
     --danger-border: rgba(239, 111, 108, 0.32);
     --danger-text: #ffd0cf;
-    --validation-bg: rgba(239, 111, 108, 0.10);
     --validation-border: rgba(239, 111, 108, 0.30);
     --validation-text: #ffd0cf;
-    --success-border: rgba(143, 207, 135, 0.34);
-    --info-border: rgba(88, 168, 255, 0.30);
-    --warning-border: rgba(255, 178, 106, 0.34);
-    --error-border: rgba(239, 111, 108, 0.36);
     --brand-icon-bg: linear-gradient(135deg, rgba(255, 178, 106, 0.16), rgba(249, 115, 22, 0.08));
     --brand-icon-border: rgba(255, 178, 106, 0.34);
     --brand-icon-shadow: 0 10px 24px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    --brand-glow-fill: rgba(255, 138, 36, 0.16);
     --brand-line: #ff9b3d;
     --brand-line-shadow: drop-shadow(0 0 7px rgba(255, 155, 61, 0.44));
     --toggle-bg: rgba(255, 244, 232, 0.10);
     --toggle-border: rgba(255, 244, 232, 0.18);
-    --toggle-thumb-bg: linear-gradient(135deg, #f9fafb, #cbd5e1);
-    --toggle-thumb-shadow: 0 10px 24px rgba(0, 0, 0, 0.36);
     --toggle-icon: #f8a233;
     --toggle-sun-icon: #ffd166;
     --toggle-moon-icon: #dce7ff;
     --toggle-thumb-light-bg: linear-gradient(135deg, #fffaf0, #ffc36d);
     --toggle-thumb-dark-bg: linear-gradient(135deg, #1f2937, #0f172a);
-    --toggle-track-light-bg: linear-gradient(135deg, #fff5dc, #f8d7a8);
     --toggle-track-light-active-bg: linear-gradient(135deg, #fff0c2, #ffd08a);
     --focus-ring: 0 0 0 0.2rem rgba(249, 115, 22, 0.28);
     --decor-leaf: #a8c96f;
@@ -104,14 +93,17 @@
     --text-muted: #756655;
     --text-soft: #544637;
     --heading: #2b1d12;
+    --accent-orange: #a23e05;
+    --accent-green: #26622c;
+    --accent-blue: #195992;
     --line: rgba(85, 59, 36, 0.12);
     --surface-soft: rgba(255, 255, 255, 0.58);
     --surface-raised: rgba(255, 255, 255, 0.78);
     --surface-border: rgba(85, 59, 36, 0.14);
     --surface-border-strong: rgba(249, 115, 22, 0.34);
     --input-bg: rgba(255, 255, 255, 0.82);
-    --input-border: rgba(91, 63, 34, 0.18);
-    --input-placeholder: rgba(117, 102, 85, 0.72);
+    --input-border: #99846f;
+    --input-placeholder: var(--text-muted);
     --input-focus-border: rgba(249, 115, 22, 0.58);
     --input-focus-shadow: 0 0 0 0.2rem rgba(249, 115, 22, 0.16);
     --select-option-bg: #fffaf2;
@@ -120,19 +112,15 @@
     --danger-bg: rgba(220, 72, 58, 0.10);
     --danger-border: rgba(220, 72, 58, 0.28);
     --danger-text: #9f2e24;
-    --validation-bg: rgba(220, 72, 58, 0.08);
     --validation-border: rgba(220, 72, 58, 0.26);
     --validation-text: #8d281f;
     --brand-icon-bg: linear-gradient(135deg, #fff7ed, #ffead5);
     --brand-icon-border: rgba(234, 88, 12, 0.28);
     --brand-icon-shadow: 0 8px 18px rgba(91, 63, 34, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.82);
-    --brand-glow-fill: rgba(234, 88, 12, 0.10);
     --brand-line: #ea580c;
     --brand-line-shadow: drop-shadow(0 1px 2px rgba(91, 63, 34, 0.16));
     --toggle-bg: rgba(47, 36, 25, 0.08);
     --toggle-border: rgba(91, 63, 34, 0.18);
-    --toggle-thumb-bg: linear-gradient(135deg, #ffffff, #fff3dc);
-    --toggle-thumb-shadow: 0 8px 18px rgba(91, 63, 34, 0.18);
     --focus-ring: 0 0 0 0.2rem rgba(249, 115, 22, 0.24);
     --decor-leaf: #496f2f;
     --decor-citrus: #e27d13;
@@ -300,7 +288,6 @@ a,
     border: 1px solid var(--topbar-border);
     border-radius: 24px;
     background: var(--topbar-bg);
-    box-shadow: var(--panel-shadow);
     backdrop-filter: blur(18px) saturate(135%);
 }
 
@@ -316,16 +303,20 @@ a,
 
 .brandmark:focus-visible,
 .theme-toggle:focus-visible,
+.password-toggle:focus-visible,
+.dashboard-clear-btn:focus-visible,
+.auth-switch a:focus-visible,
 .btn:focus-visible,
 .page-link-neon:focus-visible,
 .page-pill:focus-visible {
-    outline: none;
+    outline: 2px solid var(--accent-orange);
+    outline-offset: 3px;
     box-shadow: var(--focus-ring);
 }
 
 .form-control:focus-visible,
 .form-select:focus-visible {
-    outline: 2px solid var(--input-focus-border);
+    outline: 2px solid var(--accent-orange);
     outline-offset: 1px;
 }
 
@@ -386,9 +377,6 @@ a,
     position: relative;
     display: inline-flex;
     align-items: center;
-    width: 3.5rem;
-    height: 1.85rem;
-    padding: 0.18rem;
     border-radius: 999px;
     background: var(--toggle-bg);
     border: 1px solid var(--toggle-border);
@@ -398,16 +386,8 @@ a,
     position: relative;
     display: inline-grid;
     place-items: center;
-    width: 1.42rem;
-    height: 1.42rem;
     border-radius: 999px;
-    background: var(--toggle-thumb-bg);
-    box-shadow: var(--toggle-thumb-shadow);
     transform: translateX(0);
-}
-
-[data-theme="light"] .theme-toggle-thumb {
-    transform: translateX(1.62rem);
 }
 
 .theme-toggle-icon {
@@ -526,6 +506,7 @@ h3 {
 .auth-switch a {
     color: var(--accent-orange);
     font-weight: 800;
+    text-decoration: underline;
 }
 
 .hero-panel,
@@ -537,7 +518,6 @@ h3 {
 }
 
 .dashboard-panel {
-    min-height: clamp(21rem, 56vh, 30rem);
     align-items: center;
     overflow: hidden;
 }
@@ -566,7 +546,6 @@ h3 {
 }
 
 .dashboard-hero-copy {
-    max-width: 44rem;
     margin: 0 auto;
     display: grid;
     gap: 0.85rem;
@@ -584,7 +563,6 @@ h3 {
 
 .dashboard-search-panel {
     padding: 0.85rem;
-    border-radius: 22px;
     border: 1px solid var(--surface-border);
     background: var(--surface-raised);
 }
@@ -615,7 +593,7 @@ h3 {
 
 .form-control,
 .form-select {
-    background: var(--input-bg) !important;
+    background-color: var(--input-bg) !important;
     border: 1px solid var(--input-border) !important;
     color: var(--text-main) !important;
     border-radius: 14px !important;
@@ -676,11 +654,6 @@ textarea.form-control {
     border-color: var(--accent-orange);
 }
 
-.password-toggle:focus-visible {
-    outline: none;
-    box-shadow: var(--focus-ring);
-}
-
 .password-toggle-icon {
     width: 1.12rem;
     height: 1.12rem;
@@ -714,6 +687,7 @@ textarea.form-control {
 }
 
 .btn-neon-primary {
+    --bs-btn-hover-color: var(--primary-text);
     background: var(--primary-gradient);
     color: var(--primary-text);
     box-shadow: var(--primary-shadow);
@@ -767,6 +741,7 @@ textarea.form-control {
 }
 
 .flash-card {
+    overflow-wrap: anywhere;
     border-radius: 18px;
     padding: 0.92rem 1.2rem;
     border: 1px solid color-mix(in srgb, var(--accent-orange) 45%, var(--surface-border));
@@ -809,7 +784,6 @@ textarea.form-control {
 
 .auth-copy {
     align-content: center;
-    min-height: 24rem;
 }
 
 .auth-card {
@@ -879,15 +853,6 @@ textarea.form-control {
     color: var(--text-soft);
 }
 
-.ingredient-chip,
-.meta-badge-green {
-    color: var(--accent-green);
-}
-
-.meta-badge-blue {
-    color: var(--accent-blue);
-}
-
 .panel-heading {
     display: flex;
     justify-content: space-between;
@@ -911,6 +876,7 @@ textarea.form-control {
 .favorites-filter-grid,
 .strict-filter-grid {
     margin-top: 1rem;
+    margin-bottom: 1rem;
     padding-bottom: 1rem;
     border-bottom: 1px solid var(--surface-border);
 }
@@ -971,6 +937,7 @@ textarea.form-control {
 
 .recipe-snippet {
     margin: 0;
+    overflow-wrap: anywhere;
     display: -webkit-box;
     line-clamp: 3;
     -webkit-line-clamp: 3;
@@ -1076,7 +1043,6 @@ textarea.form-control {
 }
 
 .instruction-steps {
-    counter-reset: recipe-step;
     list-style: none;
     display: grid;
     gap: 0.85rem;
@@ -1134,6 +1100,10 @@ textarea.form-control {
 
 .stacked-actions form {
     margin: 0;
+}
+
+.stacked-actions .btn {
+    white-space: normal;
 }
 
 .quick-action-section h2 {
@@ -1204,17 +1174,12 @@ textarea.form-control {
 
 .dashboard-panel {
     gap: 0.9rem;
-    padding-block: clamp(1.15rem, 2.6vw, 1.8rem);
 }
 
 .dashboard-hero-copy .lead-copy {
     max-width: 39rem;
     margin: 0 auto;
     font-size: 1.02rem;
-}
-
-.dashboard-search-panel {
-    max-width: 38rem;
 }
 
 .dashboard-ingredients {
@@ -1253,20 +1218,12 @@ textarea.form-control {
 }
 
 .auth-copy::before {
-    right: clamp(0.75rem, 3vw, 2rem);
     bottom: 1.15rem;
-    width: clamp(6.2rem, 16vw, 11rem);
-    height: clamp(6.2rem, 16vw, 11rem);
-    opacity: 0.72;
     background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg' fill='none'%3E%3Cg stroke='%23f97316' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M43 84h94v48c0 12-10 22-22 22H65c-12 0-22-10-22-22V84Z' fill='%23f97316' fill-opacity='.10'/%3E%3Cellipse cx='90' cy='84' rx='47' ry='12' fill='%23f97316' fill-opacity='.16'/%3E%3Cpath d='M34 104H16M146 104h18M77 70c0-8 6-14 13-14s13 6 13 14M58 42c-7 11-7 21 0 31M91 34c-8 12-8 23 0 35M124 43c-7 10-7 20 0 29'/%3E%3C/g%3E%3Cg stroke='%235f853f' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M30 29c18 12 25 26 22 47M25 44c-10-10-22-8-25 4 12 8 23 6 25-4ZM49 53c14-9 27-5 32 9-14 9-27 5-32-9Z' fill='%235f853f' fill-opacity='.18'/%3E%3C/g%3E%3C/svg%3E");
 }
 
 .auth-copy::after {
-    right: clamp(5.8rem, 15vw, 11rem);
     top: 1.25rem;
-    width: clamp(4.5rem, 10vw, 7rem);
-    height: clamp(4.5rem, 10vw, 7rem);
-    opacity: 0.68;
     background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg' fill='none'%3E%3Cg stroke='%235f853f' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M61 14c-15 23-20 48-12 76'/%3E%3Cpath d='M53 25C34 17 20 26 18 45c19 7 34-2 35-20Z' fill='%235f853f' fill-opacity='.24'/%3E%3Cpath d='M47 57C29 51 15 61 14 79c19 6 34-4 33-22Z' fill='%235f853f' fill-opacity='.20'/%3E%3Cpath d='M64 67c20-8 36 0 41 19-20 9-37 1-41-19Z' fill='%235f853f' fill-opacity='.20'/%3E%3C/g%3E%3C/svg%3E");
 }
 
@@ -1286,11 +1243,6 @@ textarea.form-control {
     color: var(--text-main);
     font-weight: 800;
     letter-spacing: 0.01em;
-}
-
-.meta-badge-green {
-    background: color-mix(in srgb, var(--accent-green) 13%, var(--surface-raised));
-    border-color: color-mix(in srgb, var(--accent-green) 36%, var(--surface-border));
 }
 
 .recipe-card {
@@ -1325,10 +1277,6 @@ textarea.form-control {
     .auth-copy::before,
     .auth-copy::after {
         display: none;
-    }
-
-    .dashboard-ingredients {
-        min-height: 5.5rem !important;
     }
 }
 
@@ -1376,13 +1324,8 @@ textarea.form-control {
         top: 7rem;
     }
 
-    .filter-panel .filter-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        align-items: end;
-    }
-
-    .compact-filter-grid {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+    .filter-panel .compact-filter-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         align-items: end;
     }
 
@@ -1402,6 +1345,10 @@ textarea.form-control {
 }
 
 @media (min-width: 1024px) {
+    .filter-panel .compact-filter-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    }
+
     .recipe-grid {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }
@@ -1441,26 +1388,8 @@ textarea.form-control {
         font-size: 0.82rem;
     }
 
-    .theme-toggle-track {
-        width: 3.3rem;
-        height: 1.8rem;
-    }
-
-    .theme-toggle-thumb {
-        width: 1.38rem;
-        height: 1.38rem;
-    }
-
-    [data-theme="light"] .theme-toggle-thumb {
-        transform: translateX(1.42rem);
-    }
-
     .glass-panel {
         border-radius: 20px;
-    }
-
-    .dashboard-panel {
-        min-height: auto;
     }
 
     .panel-heading {
@@ -1503,7 +1432,6 @@ textarea.form-control {
 }
 
 .register-copy {
-    align-content: center;
     gap: 0.75rem;
 }
 
@@ -1683,7 +1611,7 @@ html.theme-switching .recipe-grid {
     align-items: flex-start;
     justify-content: space-between;
     gap: 1rem;
-    padding-bottom: 0.5rem;
+    padding-bottom: 0.35rem;
 }
 
 .dashboard-search-heading {
@@ -1759,7 +1687,6 @@ html.theme-switching .recipe-grid {
     color: var(--accent-orange);
     border-color: color-mix(in srgb, var(--accent-orange) 28%, var(--surface-border));
     background: color-mix(in srgb, var(--accent-orange) 9%, var(--surface-raised));
-    outline: none;
 }
 
 .dashboard-tip {
@@ -1824,7 +1751,7 @@ html.theme-switching .recipe-grid {
     }
 
     .dashboard-ingredients {
-        min-height: 5.8rem !important;
+        min-height: 8rem !important;
     }
 
     .dashboard-search-btn {
@@ -1876,10 +1803,6 @@ html.theme-switching .recipe-grid {
     line-height: 1.16;
     letter-spacing: 0;
     text-align: left;
-}
-
-.dashboard-search-header {
-    padding-bottom: 0.35rem;
 }
 
 .theme-toggle-track {
@@ -1936,7 +1859,7 @@ html.theme-switching .recipe-grid {
 }
 
 [data-theme="light"] .theme-toggle-track {
-    background: var(--toggle-track-light-bg);
+    background: var(--toggle-track-light-active-bg);
     border-color: rgba(234, 88, 12, 0.26);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78), 0 10px 22px rgba(91, 63, 34, 0.12);
 }
@@ -1957,7 +1880,6 @@ html.theme-switching .recipe-grid {
 .register-copy {
     min-height: clamp(24rem, 48vh, 31rem);
     align-content: center;
-    padding: clamp(1.45rem, 3vw, 2.3rem);
 }
 
 .register-copy h1 {
@@ -1989,12 +1911,8 @@ html.theme-switching .recipe-grid {
     [data-theme="light"] .theme-toggle:hover .theme-toggle-thumb {
         transform: translateX(1.85rem);
     }
-
-    .register-copy::before,
-    .register-copy::after {
-        display: none;
-    }
 }
+
 .auth-card > h2 {
     margin: 0 0 0.42rem;
     color: var(--accent-orange);
@@ -2082,10 +2000,6 @@ html.theme-switching .recipe-grid {
     color: #ea580c;
     opacity: 0.96;
     filter: drop-shadow(0 1px 2px rgba(91, 63, 34, 0.18));
-}
-
-[data-theme="light"] .theme-toggle-track {
-    background: var(--toggle-track-light-active-bg);
 }
 
 @media (max-width: 760px) {

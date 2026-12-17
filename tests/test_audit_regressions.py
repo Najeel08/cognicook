@@ -4,8 +4,8 @@ from unittest.mock import patch
 
 from sqlalchemy.exc import StatementError
 
-from app import prepare_database_file
 from tests.base import CogniCookTestCase
+from app import prepare_database_file
 
 
 class TestAuditRegressions(CogniCookTestCase):

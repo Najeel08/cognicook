@@ -9,11 +9,12 @@
     </div>
     <div class="button-row">
       <a href="{{ url_for('dashboard') }}" class="btn btn-neon-secondary btn-sm">Back to Dashboard</a>
-      <div class="stat-chip">{{ favorites_pagination.total }} saved</div>
+      <div class="stat-chip">{{ favorites_pagination.total }} {{ "matching" if filters.diet or filters.difficulty else "saved" }}</div>
     </div>
   </div>
 
   <form method="GET" class="filter-grid favorites-filter-grid">
+    {% if 'per_page' in request.args %}<input type="hidden" name="per_page" value="{{ per_page }}" />{% endif %}
     <div>
       <label class="field-label" for="diet">Diet</label>
       <select id="diet" name="diet" class="form-select">
@@ -48,12 +49,12 @@
         <span class="meta-badge">{{ recipe.diet_type|default('mixed', true)|replace('_', ' ')|title }}</span>
         <span class="meta-badge">{{ recipe.difficulty|default('standard', true)|title }}</span>
       </div>
-      <h3 class="recipe-card-title">{{ recipe.title }}</h3>
-      <p class="recipe-snippet">{{ recipe.ingredients }}</p>
+      <h2 class="recipe-card-title">{{ recipe.title }}</h2>
+      <p class="recipe-snippet">{{ recipe.ingredient_list()|join(", ") }}</p>
       <div class="recipe-card-footer">
         <span>{{ recipe.cooking_time or 0 }} min</span>
         <div class="button-row">
-          <a href="{{ url_for('recipe_detail', recipe_id=recipe.id, next=request.full_path) }}" class="btn btn-neon-secondary btn-sm">View</a>
+          <a href="{{ url_for('recipe_detail', recipe_id=recipe.id, next=request.full_path) }}" class="btn btn-neon-secondary btn-sm" aria-label="View {{ recipe.title }}">View</a>
           <form method="POST" action="{{ url_for('remove_favorite', recipe_id=recipe.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
             <input type="hidden" name="next" value="{{ request.full_path }}" />
@@ -66,8 +67,13 @@
   </div>
   {% else %}
   <div class="empty-state">
-    <h3>No favorites saved yet.</h3>
+    {% if filters.diet or filters.difficulty %}
+    <h2>No favorites match these filters.</h2>
+    <p>Try another diet or difficulty, or reset the filters.</p>
+    {% else %}
+    <h2>No favorites saved yet.</h2>
     <p>Save any recommended recipe to build your own collection.</p>
+    {% endif %}
   </div>
   {% endif %}
 

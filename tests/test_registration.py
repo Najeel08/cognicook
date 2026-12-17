@@ -7,6 +7,29 @@ class TestRegistration(CogniCookTestCase):
     password = "R8!mK2za"
     new_password = "C5!mK8za"
 
+    def test_blocked_registration_does_not_consume_another_identity_quota(self):
+        from models.auth_quota import AuthQuota
+
+        with patch.dict(self.app.config, {"AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS": 1}):
+            with patch("app.time", return_value=6000):
+                self.assertEqual(self.submit_registration().status_code, 302)
+                response = self.submit_registration("second_cook", "second@example.test", self.app.test_client())
+            self.assertEqual(response.status_code, 429)
+        with self.app.app_context():
+            self.assertEqual(AuthQuota.query.count(), 2)
+
+    def test_session_insert_failure_rolls_back_registration(self):
+        with self.app.app_context():
+            db.session.execute(db.text(
+                "CREATE TRIGGER reject_session BEFORE INSERT ON login_session "
+                "BEGIN SELECT RAISE(ABORT, 'registration session failure'); END"
+            ))
+            db.session.commit()
+        response = self.submit_registration()
+        self.assertEqual(response.status_code, 500)
+        with self.app.app_context():
+            self.assertEqual(User.query.count(), 0)
+
     def submit_registration(self, username="new_cook", email="new@example.test", client=None):
         client = client or self.client
         client.get("/register")

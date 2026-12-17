@@ -1,6 +1,6 @@
 import logging
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import pandas as pd
@@ -163,7 +163,7 @@ def normalize_row(row):
 
 
 def recipe_identity(row):
-    return row["title"].lower(), row["ingredients"]
+    return row["title"].casefold(), frozenset(row["ingredients"].split(","))
 
 
 def recipe_fingerprint_from_row(row):
@@ -204,7 +204,8 @@ def load_dataset_rows(dataset_path, *, reject_invalid=False):
         raise ValueError("Dataset is missing one or more required columns")
 
     normalized_rows = []
-    seen_keys = set()
+    seen_keys = {}
+    seen_sources = set()
     skipped_counts = Counter()
 
     for row in dataframe.to_dict("records"):
@@ -214,11 +215,18 @@ def load_dataset_rows(dataset_path, *, reject_invalid=False):
             continue
 
         unique_key = recipe_identity(normalized)
+        source_id = normalized["source_id"]
         if unique_key in seen_keys:
+            if source_id != seen_keys[unique_key]:
+                raise ValueError("Duplicate recipe has conflicting source IDs")
             skipped_counts["duplicate_recipe"] += 1
             continue
 
-        seen_keys.add(unique_key)
+        if source_id:
+            if source_id in seen_sources:
+                raise ValueError("Dataset contains duplicate source IDs")
+            seen_sources.add(source_id)
+        seen_keys[unique_key] = source_id
         normalized_rows.append(normalized)
 
     if skipped_counts:
@@ -238,41 +246,65 @@ def load_dataset_rows(dataset_path, *, reject_invalid=False):
     return normalized_rows
 
 
+def match_existing_recipes(rows, existing):
+    """Reserve stable IDs and exact legacy matches before considering title edits."""
+    by_source = {recipe.source_id: recipe for recipe in existing if recipe.source_id}
+    by_title = defaultdict(list)
+    for recipe in existing:
+        by_title[recipe.title.casefold()].append(recipe)
+
+    matches = {}
+    reserved = set()
+    seen_sources = set()
+    for index, row in enumerate(rows):
+        source_id = row.get("source_id")
+        if not source_id:
+            continue
+        if source_id in seen_sources:
+            raise ValueError("Dataset contains duplicate source IDs")
+        seen_sources.add(source_id)
+        if source_id in by_source:
+            matches[index] = by_source[source_id]
+            reserved.add(matches[index].id)
+
+    for exact in (True, False):
+        pending = {}
+        for index, row in enumerate(rows):
+            if index in matches:
+                continue
+            title, ingredients = recipe_identity(row)
+            candidates = [
+                recipe for recipe in by_title[title]
+                if recipe.id not in reserved
+                and (not row.get("source_id") or not recipe.source_id)
+                and (not exact or set(recipe.ingredient_list()) == ingredients)
+            ]
+            if not candidates:
+                continue
+            if len(candidates) > 1 or candidates[0].id in pending:
+                raise ValueError("Ambiguous legacy recipe identity; assign source IDs before importing")
+            pending[candidates[0].id] = index
+            matches[index] = candidates[0]
+        reserved.update(pending)
+    return matches
+
+
 def replace_recipe_rows(rows, preserve_favorites=True):
     if not rows:
         raise ValueError("Dataset did not produce any valid recipe rows")
 
     try:
         existing = Recipe.query.all()
-        by_source = {recipe.source_id: recipe for recipe in existing if recipe.source_id}
-        retained = set()
-        seen_sources = set()
-        for row in rows:
-            source_id = row.get("source_id")
-            if source_id and source_id in seen_sources:
-                raise ValueError("Dataset contains duplicate source IDs")
-            seen_sources.add(source_id)
-            recipe = by_source.get(source_id) if source_id else None
+        matches = match_existing_recipes(rows, existing)
+        retained = {recipe.id for recipe in matches.values()}
+        for index, row in enumerate(rows):
+            recipe = matches.get(index)
             if recipe is None:
-                candidates = [item for item in existing if item.id not in retained
-                    and (not source_id or not item.source_id)
-                    and item.title.casefold() == row["title"].casefold()]
-                exact = [item for item in candidates if item.ingredients == row["ingredients"]]
-                candidates = exact or candidates
-                if len(candidates) > 1:
-                    raise ValueError("Ambiguous legacy recipe identity; assign source IDs before importing")
-                recipe = candidates[0] if candidates else None
-            if recipe is None:
-                recipe = Recipe(**row)
-                db.session.add(recipe)
-                db.session.flush()
+                db.session.add(Recipe(**row))
             else:
                 for name, value in row.items():
                     if name != "source_id" or value:
                         setattr(recipe, name, value)
-            if recipe.id in retained:
-                raise ValueError("Multiple dataset rows identify the same recipe")
-            retained.add(recipe.id)
         if not preserve_favorites:
             Favorite.query.delete()
         for recipe in existing:

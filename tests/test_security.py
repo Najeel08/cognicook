@@ -149,6 +149,16 @@ class TestSecurity(CogniCookTestCase):
         self.assertIn("ix_auth_attempt_key_attempted_at", auth_attempt_indexes)
         self.assertIn("ix_favorite_recipe_id", favorite_indexes)
 
+    def test_existing_database_gets_account_attempt_index(self):
+        from app import ensure_operational_indexes
+
+        with self.app.app_context():
+            db.session.execute(db.text("DROP INDEX ix_auth_attempt_key_attempted_at"))
+            db.session.commit()
+            ensure_operational_indexes()
+            indexes = inspect(db.engine).get_indexes("auth_attempt")
+            self.assertIn(["key", "attempted_at"], [index["column_names"] for index in indexes])
+
     def test_production_configuration_fails_closed(self):
         class ProductionConfig:
             TESTING = True
@@ -172,6 +182,12 @@ class TestSecurity(CogniCookTestCase):
         class InsecureCookieConfig(ProductionConfig):
             SESSION_COOKIE_SECURE = False
 
+        class DebugConfig(ProductionConfig):
+            DEBUG = True
+
+        class WhitespaceSecretConfig(ProductionConfig):
+            SECRET_KEY = " " * 48
+
         class MissingHostsConfig(ProductionConfig):
             TRUSTED_HOSTS = None
 
@@ -182,6 +198,10 @@ class TestSecurity(CogniCookTestCase):
             create_app(WeakSecretConfig)
         with self.assertRaisesRegex(RuntimeError, "SESSION_COOKIE_SECURE"):
             create_app(InsecureCookieConfig)
+        with self.assertRaisesRegex(RuntimeError, "DEBUG"):
+            create_app(DebugConfig)
+        with self.assertRaisesRegex(RuntimeError, "SECRET_KEY"):
+            create_app(WhitespaceSecretConfig)
         with self.assertRaisesRegex(RuntimeError, "explicit production hostnames"):
             create_app(MissingHostsConfig)
         with self.assertRaisesRegex(RuntimeError, "explicit production hostnames"):

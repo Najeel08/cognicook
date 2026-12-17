@@ -67,9 +67,10 @@ function initializeThemeToggle() {
 
     function updateToggleState(theme) {
         const isLight = theme === "light";
+        const label = isLight ? "Switch to dark mode" : "Switch to light mode";
         toggle.setAttribute("aria-pressed", String(isLight));
-        toggle.setAttribute("aria-label", isLight ? "Switch to dark mode" : "Switch to light mode");
-        toggle.title = isLight ? "Switch to dark mode" : "Switch to light mode";
+        toggle.setAttribute("aria-label", label);
+        toggle.title = label;
     }
 
     function applyTheme(theme, shouldPersist = true) {
@@ -261,13 +262,12 @@ function initializeRegisterValidation() {
         password: registerForm.querySelector('[data-validation-for="password"]'),
         confirm_password: registerForm.querySelector('[data-validation-for="confirm_password"]'),
     };
-    const touched = new Set();
-    let submitted = false;
+    let confirmationValidated = false;
 
     function isValidEmail(email) {
         const value = email.trim();
-        const localPart = value.split("@", 1)[0];
         const domainParts = value.split("@");
+        const localPart = domainParts[0];
         const domain = domainParts[domainParts.length - 1].toLowerCase();
         const knownDomainTypos = new Set(["gmail.co"]);
         const emailPattern = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
@@ -318,19 +318,16 @@ function initializeRegisterValidation() {
         return [];
     }
 
-    function renderFeedback(fieldName, messages) {
-        const input = fields[fieldName];
-        const box = feedback[fieldName];
-        if (!input || !box) {
-            return;
-        }
-
-        renderFieldFeedback(input, box, submitted || touched.has(fieldName) ? messages : []);
-    }
-
     function validateField(fieldName) {
         const messages = messagesFor(fieldName);
-        renderFeedback(fieldName, messages);
+        const input = fields[fieldName];
+        const box = feedback[fieldName];
+        if (fieldName === "confirm_password") {
+            confirmationValidated = true;
+        }
+        if (input && box) {
+            renderFieldFeedback(input, box, messages);
+        }
         return messages;
     }
 
@@ -340,25 +337,20 @@ function initializeRegisterValidation() {
 
     Object.entries(fields).forEach(([fieldName, input]) => {
         input?.addEventListener("input", () => {
-            touched.add(fieldName);
             validateField(fieldName);
 
-            if (fieldName === "password" && (touched.has("confirm_password") || submitted)) {
+            if (fieldName === "password" && confirmationValidated) {
                 validateField("confirm_password");
             }
         });
 
-        input?.addEventListener("blur", () => {
-            touched.add(fieldName);
-            validateField(fieldName);
-        });
+        input?.addEventListener("blur", () => validateField(fieldName));
     });
 
     registerForm.addEventListener("submit", (event) => {
-        submitted = true;
-        Object.keys(fields).forEach((fieldName) => touched.add(fieldName));
         if (validateForm().length) {
             event.preventDefault();
+            registerForm.querySelector('[aria-invalid="true"]')?.focus();
         }
     });
 }

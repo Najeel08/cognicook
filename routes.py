@@ -204,6 +204,13 @@ def validate_search_request(
         flash(MIN_SEARCH_INGREDIENTS_MESSAGE, "warning")
         return None
 
+    # Normalization can expand aliases and add spaces between items. Keep
+    # generated links within the same input limit as the original submission.
+    if len(ingredients_text) > MAX_INGREDIENT_INPUT_LENGTH:
+        ingredients_text = ",".join(normalized_ingredients)
+        if len(ingredients_text) > MAX_INGREDIENT_INPUT_LENGTH:
+            flash("Please shorten your ingredient list and try again.", "warning")
+            return None
     return ingredients_text
 
 
@@ -244,21 +251,18 @@ def register_routes(app):
             if (
                 not is_safe_input(username, max_length=30, allow_path_separators=False)
                 or not is_valid_username(username)
+                or len(password) > MAX_PASSWORD_INPUT_LENGTH
             ):
-                security_tools["record_auth_failure"](rate_limit_key)
+                security_tools["record_auth_failure"]()
                 flash("Invalid username or password.", "danger")
-                return render_template("login_v2.html", title="Login",
+                return render_template(
+                    "login_v2.html",
+                    title="Login",
                     save_recipe=request.form.get("save_recipe", ""),
-                    next_url=request.form.get("next", ""))
+                    next_url=request.form.get("next", ""),
+                )
 
-            if len(password) > MAX_PASSWORD_INPUT_LENGTH:
-                security_tools["record_auth_failure"](rate_limit_key)
-                flash("Invalid username or password.", "danger")
-                return render_template("login_v2.html", title="Login",
-                    save_recipe=request.form.get("save_recipe", ""),
-                    next_url=request.form.get("next", ""))
-
-            user = User.query.filter(db.func.lower(User.name) == username.casefold()).first()
+            user = User.query.filter(User.name.collate("NOCASE") == username).first()
             password_matches = (
                 user.check_password(password)
                 if user
@@ -278,7 +282,7 @@ def register_routes(app):
                     return redirect(auto_save_recipe_after_login(request.form))
                 db.session.rollback()
 
-            security_tools["record_auth_failure"](rate_limit_key)
+            security_tools["record_auth_failure"]()
             flash("Invalid username or password.", "danger")
 
         return render_template("login_v2.html", title="Login",
@@ -320,13 +324,13 @@ def register_routes(app):
                 errors.append("Password confirmation does not match.")
 
             if not errors and User.query.filter(db.or_(
-                db.func.lower(User.email) == email,
-                db.func.lower(User.name) == username.casefold(),
+                User.email.collate("NOCASE") == email,
+                User.name.collate("NOCASE") == username,
             )).first():
                 errors.append("That username or email is already in use.")
 
             if errors:
-                security_tools["record_auth_failure"](email)
+                security_tools["record_auth_failure"]()
                 flash_errors(errors)
                 return render_template("register_v2.html", title="Register",
                     save_recipe=request.form.get("save_recipe", ""),
@@ -337,7 +341,8 @@ def register_routes(app):
             password_hash = user.password_hash
             db.session.add(user)
             try:
-                db.session.commit()
+                # Commit the account and its initial session together.
+                db.session.flush()
             except IntegrityError:
                 db.session.rollback()
                 flash("That username or email is already in use.", "danger")
@@ -390,7 +395,7 @@ def register_routes(app):
             title="Recommendations",
             strict_pagination=recommendation_data["strict"],
             ingredients=recommendation_data["ingredients"],
-            ingredients_text=recommendation_data["ingredients_text"],
+            ingredients_text=ingredients_input,
             favorite_recipe_ids=favorite_recipe_ids,
             per_page=per_page,
             filters={"diet": diet, "difficulty": difficulty},
@@ -424,7 +429,7 @@ def register_routes(app):
             filter_options=get_filter_options(),
             similar_pagination=recommendation_data["similar"],
             ingredients=recommendation_data["ingredients"],
-            ingredients_text=recommendation_data["ingredients_text"],
+            ingredients_text=ingredients_input,
             favorite_recipe_ids=favorite_recipe_ids,
             per_page=per_page,
         )
@@ -539,9 +544,10 @@ def register_routes(app):
         if new_password and new_password == current_password:
             errors["new_password"].append("New password must be different from your current password.")
         if any(errors.values()):
-            security_tools["record_auth_failure"](key)
+            security_tools["record_auth_failure"]()
             return render_template("account.html", title="My Account", password_errors=errors)
         user_id = current_user.id
+        security_tools["clear_auth_failures"]()
         updated = User.query.filter_by(
             id=user_id, password_hash=current_user.password_hash,
         ).update({User.password_hash: generate_password_hash(new_password)}, synchronize_session=False)
@@ -574,12 +580,15 @@ def register_routes(app):
             or len(password) > MAX_PASSWORD_INPUT_LENGTH
             or not current_user.check_password(password)
         ):
-            security_tools["record_auth_failure"](key)
+            security_tools["record_auth_failure"]()
             flash("Unable to delete your account. Check your password and confirm the deletion.", "danger")
             return render_template("account.html", title="My Account", delete_error=True), 400
 
         email = current_user.email
         verified_hash = current_user.password_hash
+        # The password was valid even if the subsequent deletion rolls back.
+        security_tools["clear_auth_failures"]()
+        db.session.commit()
         identities = (
             ("login", current_user.username),
             ("register", email),

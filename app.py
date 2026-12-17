@@ -9,7 +9,7 @@ from pathlib import Path
 from time import time
 from urllib.parse import urlencode
 
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
 from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -188,6 +188,10 @@ def ensure_operational_indexes():
             if "credential_digest" not in columns:
                 connection.execute(text("ALTER TABLE login_session ADD COLUMN credential_digest VARCHAR(64) NOT NULL DEFAULT ''"))
         if inspector.has_table("auth_attempt"):
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_auth_attempt_key_attempted_at "
+                "ON auth_attempt (key, attempted_at)"
+            ))
             connection.execute(
                 text(
                     "CREATE INDEX IF NOT EXISTS ix_auth_attempt_attempted_at "
@@ -228,7 +232,9 @@ def create_app(config_object=Config):
     if app.config.get("REQUIRE_SECRET_KEY_FROM_ENV") and not app.config.get("SECRET_KEY_FROM_ENV"):
         raise RuntimeError("SECRET_KEY must be provided via the environment in production.")
     if app.config.get("IS_PRODUCTION"):
-        if len(str(app.config.get("SECRET_KEY") or "")) < 32:
+        if app.debug:
+            raise RuntimeError("DEBUG must be disabled in production.")
+        if len(str(app.config.get("SECRET_KEY") or "").strip()) < 32:
             raise RuntimeError("SECRET_KEY must be at least 32 characters in production.")
         if not app.config.get("SESSION_COOKIE_SECURE"):
             raise RuntimeError("SESSION_COOKIE_SECURE must be enabled in production.")
@@ -360,24 +366,17 @@ def create_app(config_object=Config):
             query = query.filter(AuthAttempt.key == key)
         query.delete(synchronize_session=False)
 
-    def auth_attempt_count(key, window_seconds):
-        prune_auth_attempts(key, window_seconds)
-        attempt_count = db.session.query(AuthAttempt).filter(AuthAttempt.key == key).count()
-        db.session.commit()
-        return attempt_count
-
     def is_auth_rate_limited(email=None):
+        ip_window = max(1, app.config.get("AUTH_RATE_LIMIT_WINDOW_SECONDS", 60))
+        account_window = max(1, app.config.get("AUTH_ACCOUNT_LOCKOUT_WINDOW_SECONDS", 900))
+        account_key = auth_account_lockout_key(email)
         if request.endpoint == "register":
             now = int(time())
-            ip_window = max(1, app.config.get("AUTH_RATE_LIMIT_WINDOW_SECONDS", 60))
-            account_window = max(1, app.config.get("AUTH_ACCOUNT_LOCKOUT_WINDOW_SECONDS", 900))
             limits = [(auth_rate_limit_key(), ip_window, app.config.get(
                 "AUTH_REGISTER_RATE_LIMIT_MAX_ATTEMPTS", 20))]
-            account_key = auth_account_lockout_key(email)
             if account_key:
                 limits.append((account_key, account_window, app.config.get(
                     "AUTH_REGISTER_ACCOUNT_LOCKOUT_MAX_ATTEMPTS", 10)))
-            limited = False
             # SQLite serializes these writes, so concurrent workers cannot all
             # pass a separate count/read check before recording their request.
             for key, window_size, maximum in limits:
@@ -387,55 +386,50 @@ def create_app(config_object=Config):
                     index_elements=["key", "window"], set_={"count": AuthQuota.count + 1},
                     where=AuthQuota.count < maximum)
                 result = db.session.execute(statement)
-                limited = limited or result.rowcount == 0 or maximum <= 0
+                if maximum <= 0:
+                    db.session.rollback()
+                    return True
+                if result.rowcount == 0:
+                    # Stop before charging an unrelated account for a blocked
+                    # IP, but retain the IP charge when the account is blocked.
+                    db.session.commit()
+                    return True
             AuthQuota.query.filter(AuthQuota.window < now - max(ip_window, account_window) * 2).delete(synchronize_session=False)
             db.session.commit()
-            return limited
-        key = auth_rate_limit_key()
-        max_attempts = app.config.get("AUTH_RATE_LIMIT_MAX_ATTEMPTS", 5)
-        attempt_count = auth_attempt_count(key, app.config.get("AUTH_RATE_LIMIT_WINDOW_SECONDS", 60))
-        if attempt_count >= max_attempts:
-            return True
-
-        account_key = auth_account_lockout_key(email)
-        if not account_key:
             return False
 
-        account_attempt_count = auth_attempt_count(
-            account_key,
-            app.config.get("AUTH_ACCOUNT_LOCKOUT_WINDOW_SECONDS", 15 * 60),
-        )
-        max_account_attempts = app.config.get("AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS", 5)
-        return account_attempt_count >= max_account_attempts
-
-    def record_attempt(key):
-        db.session.add(AuthAttempt(key=key, attempted_at=time()))
-
-    def record_auth_failure(email=None):
-        log_security_event("login_failure" if request.endpoint == "login" else "authentication_failure")
-        prune_auth_attempts(
-            window_seconds=max(
-                app.config.get("AUTH_RATE_LIMIT_WINDOW_SECONDS", 60),
-                app.config.get("AUTH_ACCOUNT_LOCKOUT_WINDOW_SECONDS", 15 * 60),
-            )
-        )
-        key = auth_rate_limit_key()
-        prune_auth_attempts(key, app.config.get("AUTH_RATE_LIMIT_WINDOW_SECONDS", 60))
-        record_attempt(key)
-
-        account_key = auth_account_lockout_key(email)
+        limits = [(auth_rate_limit_key(), ip_window, app.config.get("AUTH_RATE_LIMIT_MAX_ATTEMPTS", 5))]
         if account_key:
-            prune_auth_attempts(account_key, app.config.get("AUTH_ACCOUNT_LOCKOUT_WINDOW_SECONDS", 15 * 60))
-            record_attempt(account_key)
+            limits.append((account_key, account_window, app.config.get("AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS", 5)))
 
+        # The first DELETE takes SQLite's write lock. Reserve both slots before
+        # releasing it so concurrent password checks count against the limits.
+        prune_auth_attempts(window_seconds=max(ip_window, account_window))
+        for key, window, maximum in limits:
+            prune_auth_attempts(key, window)
+            if AuthAttempt.query.filter_by(key=key).count() >= maximum:
+                db.session.commit()
+                return True
+        now = time()
+        attempts = [AuthAttempt(key=key, attempted_at=now) for key, _, _ in limits]
+        db.session.add_all(attempts)
+        db.session.flush()
+        g.auth_reservation = (now, [attempt.id for attempt in attempts])
         db.session.commit()
+        return False
+
+    def record_auth_failure():
+        # Failed checks retain their reservations until the window expires.
+        log_security_event("login_failure" if request.endpoint == "login" else "authentication_failure")
 
     def clear_auth_failures(email=None):
-        keys = {auth_rate_limit_key()}
-        account_key = auth_account_lockout_key(email)
-        if account_key:
-            keys.add(account_key)
-        db.session.query(AuthAttempt).filter(AuthAttempt.key.in_(keys)).delete(synchronize_session=False)
+        # A success must not reset shared IP protection for other accounts.
+        now, ids = g.auth_reservation
+        AuthAttempt.query.filter(
+            AuthAttempt.id.in_(ids), AuthAttempt.attempted_at == now,
+        ).delete(synchronize_session=False)
+        if email:
+            AuthAttempt.query.filter_by(key=auth_account_lockout_key(email)).delete(synchronize_session=False)
 
     def reset_auth_rate_limits():
         db.session.query(AuthAttempt).delete(synchronize_session=False)
@@ -547,9 +541,10 @@ def create_app(config_object=Config):
     }
 
     with app.app_context():
+        # Register the remaining models before creating tables.
         from models.favorite import Favorite
-        from models.recipe import Recipe
         from models.user import User
+
         db.create_all()
         # Retire account links left by older installations without changing their schema.
         if inspect(db.engine).has_table("account_token"):

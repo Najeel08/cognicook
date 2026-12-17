@@ -31,6 +31,7 @@
 
   <form method="GET" class="filter-grid strict-filter-grid">
     <input type="hidden" name="ingredients" value="{{ ingredients_text }}" />
+    {% if 'per_page' in request.args %}<input type="hidden" name="per_page" value="{{ per_page }}" />{% endif %}
 
     <div>
       <label class="field-label" for="diet">Diet</label>
@@ -69,11 +70,11 @@
       </div>
       <h3>{{ recipe.title }}</h3>
       <p class="recipe-meta">{{ recipe.diet_type|default('mixed', true)|replace('_', ' ')|title }}</p>
-      <p class="recipe-snippet">{{ recipe.ingredients }}</p>
+      <p class="recipe-snippet">{{ recipe.ingredient_list()|join(", ") }}</p>
       <div class="recipe-card-footer">
         <span>{{ recipe.cooking_time or 0 }} min</span>
         <div class="button-row">
-          <a href="{{ url_for('recipe_detail', recipe_id=recipe.id, next=request.full_path) }}" class="btn btn-neon-secondary btn-sm">View</a>
+          <a href="{{ url_for('recipe_detail', recipe_id=recipe.id, next=request.full_path) }}" class="btn btn-neon-secondary btn-sm" aria-label="View {{ recipe.title }}">View</a>
           {% if current_user.is_authenticated %}
           <form method="POST" action="{{ url_for('favorite', recipe_id=recipe.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
@@ -85,7 +86,7 @@
             {% endif %}
           </form>
           {% else %}
-          <a href="{{ url_for('login', save_recipe=recipe.id, next=request.full_path) }}" class="btn btn-neon-primary btn-sm">Log in to Save</a>
+          <a href="{{ url_for('login', save_recipe=recipe.id, next=request.full_path) }}" class="btn btn-neon-primary btn-sm" aria-label="Log in to Save {{ recipe.title }}">Log in to Save</a>
           {% endif %}
         </div>
       </div>
@@ -115,7 +116,9 @@
   <p class="lead-copy">
     View recipes that need up to five additional ingredients, ranked by fewest missing extras, ingredient overlap, and relevance.
   </p>
-  <a href="{{ url_for('similar_recipes_page', ingredients=ingredients_text) }}" class="btn btn-neon-primary">View Similar Recipes</a>
+  <a href="{{ url_for('similar_recipes_page', ingredients=ingredients_text,
+                      diet=filters.diet or none, difficulty=filters.difficulty or none,
+                      per_page=per_page if 'per_page' in request.args else none) }}" class="btn btn-neon-primary">View Similar Recipes</a>
 </section>
 
 {% endblock %}

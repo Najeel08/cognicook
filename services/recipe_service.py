@@ -4,11 +4,12 @@ from difflib import get_close_matches
 
 from flask import current_app, has_app_context
 from sqlalchemy import event
+from sqlalchemy.orm import Session, object_session
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from models.recipe import Recipe
-from utils.ingredient_cleaner import clean_ingredients, normalize_search_text
+from utils.ingredient_cleaner import SPLIT_PATTERN, clean_ingredients, normalize_search_text
 from utils.pagination import paginate_list
 
 BASIC_INGREDIENTS = {"salt", "water", "sugar"}
@@ -73,8 +74,16 @@ def invalidate_recipe_similarity_cache(*_args, **_kwargs):
 @event.listens_for(Recipe, "after_insert")
 @event.listens_for(Recipe, "after_update")
 @event.listens_for(Recipe, "after_delete")
-def _clear_recipe_similarity_cache(*_args, **_kwargs):
+def _clear_recipe_similarity_cache(_mapper, _connection, recipe):
+    object_session(recipe).info["recipes_changed"] = True
     invalidate_recipe_similarity_cache()
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _clear_transaction_recipe_cache(session, transaction):
+    # A query between flush and commit/rollback can rebuild either cache.
+    if transaction.parent is None and session.info.pop("recipes_changed", False):
+        invalidate_recipe_similarity_cache()
 
 
 def get_filter_options():
@@ -157,11 +166,17 @@ def extract_known_ingredients(text, vocabulary, max_words):
 
 
 def parse_ingredient_query(text, known_only=False):
-    cleaned = clean_ingredients(text)
     vocabulary, max_words = get_ingredient_vocabulary()
-    extracted = extract_known_ingredients(text, vocabulary, max_words)
-    if extracted or known_only:
-        cleaned = extracted
+    # Only infer phrase boundaries within a single user-entered item.
+    parts = SPLIT_PATTERN.split(str(text or "").replace("&", ",").replace("/", ","))
+    extracted = []
+    for part in parts:
+        tokens = clean_ingredients(part)
+        if tokens and all(token in vocabulary for token in tokens):
+            extracted.extend(tokens)
+        elif part.strip():
+            extracted.extend(extract_known_ingredients(part, vocabulary, max_words))
+    cleaned = list(dict.fromkeys(extracted)) if extracted or known_only else clean_ingredients(text)
     return cleaned, ", ".join(cleaned)
 
 
@@ -232,7 +247,10 @@ def recipe_query_text(recipe):
 
 
 def title_relevance_score(recipe, query_text):
-    query_words = [word for word in normalize_query_words(query_text) if word not in TITLE_STOPWORDS]
+    query_words = [
+        word for word in normalize_query_words(query_text)
+        if word not in TITLE_STOPWORDS and word not in BASIC_INGREDIENTS
+    ]
     title_words = normalize_query_words(recipe.title)
     if not query_words or not title_words:
         return 0.0
@@ -389,7 +407,7 @@ def get_strict_recommendations(ingredients_text, page, per_page, diet="", diffic
             query = query.filter(Recipe.difficulty == difficulty)
 
         for recipe in query.all():
-            recipe_key = (recipe.title.lower(), ",".join(recipe.ingredient_list()))
+            recipe_key = (recipe.title.casefold(), frozenset(recipe.ingredient_list()))
             if recipe_key in seen_recipes:
                 continue
 
@@ -425,7 +443,7 @@ def get_similar_recommendations(ingredients_text, filters, page, per_page, max_m
     seen_recipes = set()
 
     for recipe in recipes:
-        recipe_key = (recipe.title.lower(), ",".join(recipe.ingredient_list()))
+        recipe_key = (recipe.title.casefold(), frozenset(recipe.ingredient_list()))
         if recipe_key in seen_recipes:
             continue
 
@@ -484,7 +502,7 @@ def get_similar_recommendations(ingredients_text, filters, page, per_page, max_m
                 "missing_count": missing_count,
                 "required_count": required_count,
                 "relevance_score": relevance_score,
-                "relevance_value": round(relevance_display_value, 6),
+                "relevance_value": relevance_score,
                 "relevance_percent": round(relevance_display_value),
                 "is_fallback_match": not is_strong_match,
             }

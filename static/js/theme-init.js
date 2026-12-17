@@ -27,15 +27,6 @@
         }
     }
 
-    function systemTheme() {
-        const query = colorSchemeQuery();
-        return query && query.matches ? "light" : "dark";
-    }
-
-    function preferredTheme() {
-        return storedTheme() || systemTheme();
-    }
-
     function applyTheme(theme) {
         if (!allowedThemes.has(theme)) {
             return;
@@ -45,9 +36,9 @@
         document.documentElement.dataset.bsTheme = theme;
     }
 
-    applyTheme(preferredTheme());
-
     const query = colorSchemeQuery();
+    applyTheme(storedTheme() || (query && query.matches ? "light" : "dark"));
+
     const handleColorSchemeChange = function (event) {
         if (storedTheme()) {
             return;

@@ -34,19 +34,15 @@
     <div class="glass-card">
       <div class="stacked-actions">
         {% if current_user.is_authenticated %}
-        {% if is_favorite %}
         <form method="POST" action="{{ url_for('favorite', recipe_id=recipe.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
           <input type="hidden" name="next" value="{{ request.full_path }}" />
+          {% if is_favorite %}
           <button type="submit" class="btn btn-danger-soft w-100">Remove from Favorites</button>
-        </form>
-        {% else %}
-        <form method="POST" action="{{ url_for('favorite', recipe_id=recipe.id) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-          <input type="hidden" name="next" value="{{ request.full_path }}" />
+          {% else %}
           <button type="submit" class="btn btn-neon-primary w-100">Save to Favorites</button>
+          {% endif %}
         </form>
-        {% endif %}
         {% else %}
         <a href="{{ url_for('login', save_recipe=recipe.id, next=back_url) }}" class="btn btn-neon-primary w-100">Log in to Save</a>
         {% endif %}

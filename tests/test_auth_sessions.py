@@ -94,6 +94,25 @@ class TestAuthSessions(CogniCookTestCase):
         with self.app.app_context():
             self.assertEqual(LoginSession.query.filter_by(user_id=self.user_id).count(), 0)
 
+    def test_login_limit_includes_an_in_progress_password_check(self):
+        tools = self.app.extensions["security_tools"]
+        with patch.dict(self.app.config, {"AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS": 1}):
+            with self.app.test_request_context("/login", method="POST"):
+                self.assertFalse(tools["is_auth_rate_limited"]("tester_user"))
+            with self.app.test_request_context(
+                "/login", method="POST", environ_overrides={"REMOTE_ADDR": "192.0.2.2"}
+            ):
+                self.assertTrue(tools["is_auth_rate_limited"]("tester_user"))
+
+    def test_successful_login_preserves_other_accounts_ip_failures(self):
+        from models.auth_attempt import AuthAttempt
+
+        self.login_user(username="other_cook", password="incorrect")
+        self.authenticate(self.client)
+        with self.app.app_context():
+            self.assertEqual(AuthAttempt.query.filter_by(key="login:127.0.0.1").count(), 1)
+            self.assertEqual(AuthAttempt.query.count(), 2)
+
     def test_signed_cookie_without_a_server_login_token_is_rejected(self):
         self.authenticate(self.client)
         with self.client.session_transaction() as session:

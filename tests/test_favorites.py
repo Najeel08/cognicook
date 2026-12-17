@@ -9,6 +9,17 @@ from tests.base import (
 
 
 class TestFavorites(CogniCookTestCase):
+    def test_empty_filter_results_do_not_claim_the_saved_collection_is_empty(self):
+        user_id = self.create_user()
+        self.login_user()
+        with self.app.app_context():
+            db.session.add(Favorite(user_id=user_id, recipe_id=1))
+            db.session.commit()
+        response = self.client.get("/favorites?diet=non_veg&per_page=1")
+        self.assertNotIn(b"No favorites saved yet", response.data)
+        self.assertIn(b"No favorites match", response.data)
+        self.assertIn(b'name="per_page" value="1"', response.data)
+
     def test_favorite_returns_to_search_filters_without_referrer(self):
         self.register_user()
         path = "/recommendations?ingredients=onion,tomato,potato,oil&diet=veg"

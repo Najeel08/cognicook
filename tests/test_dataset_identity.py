@@ -19,6 +19,46 @@ def dataset_row(source_id, title, ingredients="onion,tomato,potato,salt,oil"):
 
 
 class TestDatasetIdentity(CogniCookTestCase):
+    def test_conflicting_ids_cannot_silently_drop_a_favorite_during_deduplication(self):
+        from services.data_loader import replace_recipe_data
+        from tests.base import BASE_DIR
+
+        user_id = self.create_user()
+        with self.app.app_context():
+            replace_recipe_rows([dataset_row("saved", "Curry")])
+            original = Recipe.query.one().id
+            db.session.add(Favorite(user_id=user_id, recipe_id=original))
+            db.session.commit()
+            rows = [dataset_row("new", "Curry"), dataset_row("saved", "Curry")]
+            with patch("services.data_loader.pd.read_csv", return_value=DataFrame(rows)):
+                with self.assertRaises(ValueError):
+                    replace_recipe_data(BASE_DIR / "dataset" / "recipes.csv")
+            self.assertEqual(Favorite.query.one().recipe_id, original)
+            self.assertEqual(Recipe.query.one().source_id, "saved")
+
+    def test_new_variant_does_not_take_exact_legacy_match_and_its_favorite(self):
+        user_id = self.create_user()
+        with self.app.app_context():
+            original = Recipe.query.filter_by(title="Simple Curry").one().id
+            db.session.add(Favorite(user_id=user_id, recipe_id=original))
+            db.session.commit()
+            replace_recipe_rows([
+                dataset_row("new", "Simple Curry", "carrot,garlic,oil"),
+                dataset_row("original", "Simple Curry"),
+            ])
+            self.assertEqual(Recipe.query.filter_by(source_id="original").one().id, original)
+            self.assertEqual(Favorite.query.one().recipe.source_id, "original")
+
+    def test_ambiguous_legacy_edits_leave_original_untouched(self):
+        with self.app.app_context():
+            with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                replace_recipe_rows([
+                    dataset_row("one", "Simple Curry", "carrot,garlic,oil"),
+                    dataset_row("two", "Simple Curry", "carrot,ginger,oil"),
+                ])
+            self.assertEqual(Recipe.query.count(), 6)
+            self.assertIsNone(Recipe.query.filter_by(title="Simple Curry").one().source_id)
+
     def test_bootstrap_applies_title_capitalization_edits(self):
         from services.data_loader import bootstrap_recipe_data
 

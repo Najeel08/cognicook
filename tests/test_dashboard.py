@@ -1,10 +1,29 @@
+import re
+
 from tests.base import (
     CogniCookTestCase,
     BASE_DIR,
 )
 
 
+def luminance(color):
+    channels = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in channels]
+    return sum(v * weight for v, weight in zip(linear, (.2126, .7152, .0722)))
+
+
 class TestDashboard(CogniCookTestCase):
+    def test_light_theme_status_and_accent_text_are_readable(self):
+        css = (BASE_DIR / "static/css/cognicook.css").read_text(encoding="utf-8")
+        light = css.split('[data-theme="light"] {', 1)[1].split("}", 1)[0]
+
+        background = luminance(re.search(r"--bg-main: (#[0-9a-f]{6})", light).group(1))
+        for name in ("accent-orange", "accent-green", "accent-blue"):
+            with self.subTest(color=name):
+                pattern = rf"--{name}: (#[0-9a-f]{{6}})"
+                color = (re.search(pattern, light) or re.search(pattern, css)).group(1)
+                self.assertGreaterEqual((background + .05) / (luminance(color) + .05), 4.5)
+
     def test_dashboard_requires_at_least_one_valid_ingredient(self):
         self.register_user()
         self.login_user()
@@ -79,15 +98,10 @@ class TestDashboard(CogniCookTestCase):
         self.assertEqual(response.headers.get("Location"), "/dashboard")
 
     def test_primary_button_text_has_sufficient_contrast_across_gradient(self):
-        import re
         stylesheet = (BASE_DIR / "static" / "css" / "cognicook.css").read_text(encoding="utf-8")
         foreground = re.search(r"--primary-text: (#[a-fA-F0-9]{6})", stylesheet).group(1)
         gradient = re.search(r"--primary-gradient: ([^;]+)", stylesheet).group(1)
         stops = re.findall(r"#[a-fA-F0-9]{6}", gradient)
-        def luminance(color):
-            rgb = [int(color[i:i+2], 16) / 255 for i in (1, 3, 5)]
-            linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in rgb]
-            return sum(v * weight for v, weight in zip(linear, (.2126, .7152, .0722)))
         for background in stops:
             values = sorted([luminance(foreground), luminance(background)])
             self.assertGreaterEqual((values[1] + .05) / (values[0] + .05), 4.5)

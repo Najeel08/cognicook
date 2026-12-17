@@ -1,3 +1,7 @@
+import html
+import re
+from urllib.parse import parse_qs, urlsplit
+
 from tests.base import (
     CogniCookTestCase,
     StaticPool,
@@ -5,12 +9,90 @@ from tests.base import (
     db,
     Recipe,
     get_ingredient_vocabulary,
+    get_similar_recommendations,
     get_strict_recommendations,
     parse_ingredient_query,
 )
 
 
 class TestRecommendations(CogniCookTestCase):
+    def test_expanded_ingredient_list_keeps_search_and_filter_urls_valid(self):
+        names = ["vegetable" + chr(97 + i // 26) + chr(97 + i % 26) for i in range(80)]
+        query = ",".join(names)
+        with self.app.app_context():
+            db.session.add(Recipe(title="Large Salad", ingredients=query, instructions="Mix."))
+            db.session.commit()
+
+        self.assertLess(len(query), 1000)
+        self.assertGreater(len(", ".join(names)), 1000)
+        response = self.client.post("/dashboard", data={
+            "ingredients": query, "csrf_token": self.get_csrf_token("/dashboard"),
+        }, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Large Salad", response.data)
+        self.assertIn(f'name="ingredients" value="{query}"', response.get_data(as_text=True))
+
+    def test_explicit_separators_keep_distinct_ingredients_apart(self):
+        with self.app.app_context():
+            db.session.add_all([
+                Recipe(title="Separate", ingredients="coconut,milk,egg", instructions="Mix."),
+                Recipe(title="Combined", ingredients="coconut milk,egg", instructions="Mix."),
+            ])
+            db.session.commit()
+            for separator in (", ", ";", "/", "\n", " and ", " & "):
+                with self.subTest(separator=separator):
+                    query = separator.join(["coconut", "milk", "egg"])
+                    self.assertEqual(parse_ingredient_query(query)[0], ["coconut", "milk", "egg"])
+            self.assertEqual(parse_ingredient_query("coconut milk egg")[0], ["coconut milk", "egg"])
+        response = self.client.post("/dashboard", data={
+            "ingredients": "coconut, milk, egg", "csrf_token": self.get_csrf_token("/dashboard"),
+        }, follow_redirects=True)
+        self.assertIn(b"Separate", response.data)
+        self.assertNotIn(b"Combined", response.data)
+
+    def test_duplicate_recipes_ignore_ingredient_order_in_both_lists(self):
+        with self.app.app_context():
+            db.session.add(Recipe(
+                title="Simple Curry", ingredients="oil,salt,potato,tomato,onion", instructions="Cook."
+            ))
+            db.session.commit()
+            strict = get_strict_recommendations("onion,tomato,potato,oil", 1, 10)
+            similar = get_similar_recommendations(
+                "onion,tomato,oil", {"diet": "", "difficulty": "", "sort": "relevance"}, 1, 10,
+            )
+            self.assertEqual([r.title for r in strict["strict"].items].count("Simple Curry"), 1)
+            titles = [item["recipe"].title for item in similar["similar"].items]
+            self.assertEqual(titles.count("Simple Curry"), 1)
+
+    def test_pantry_staples_do_not_change_relevance(self):
+        with self.app.app_context():
+            filters = {"diet": "", "difficulty": "", "sort": "relevance"}
+
+            def scores(query):
+                results = get_similar_recommendations(query, filters, 1, 10)
+                return [(item["recipe"].title, item["relevance_value"]) for item in results["similar"].items]
+
+            self.assertEqual(scores("onion,tomato,oil"), scores("onion,tomato,oil,salt,water"))
+
+    def test_rolled_back_ingredients_do_not_stay_in_the_vocabulary(self):
+        with self.app.app_context():
+            db.session.add(Recipe(title="Temporary", ingredients="rarepepper", instructions="Mix."))
+            db.session.flush()
+            self.assertIn("rarepepper", get_ingredient_vocabulary()[0])
+            db.session.rollback()
+            self.assertNotIn("rarepepper", get_ingredient_vocabulary()[0])
+
+    def test_exact_and_similar_links_keep_active_filters_and_page_size(self):
+        args = {"ingredients": "onion,tomato,potato,oil", "diet": "veg", "difficulty": "easy", "per_page": "1"}
+        for start, target in (("/recommendations", "/similar"), ("/similar", "/recommendations")):
+            with self.subTest(start=start):
+                body = self.client.get(start, query_string=args).get_data(as_text=True)
+                href = re.search(r'href="(' + target + r'\?[^"]+)"', body).group(1)
+                query = parse_qs(urlsplit(html.unescape(href)).query)
+                for key in ("diet", "difficulty", "per_page"):
+                    self.assertEqual(query.get(key), [args[key]])
+                self.assertIn('name="per_page" value="1"', body)
+
     def test_recommendations_does_not_count_basic_staples_toward_minimum(self):
         self.register_user()
         self.login_user()
